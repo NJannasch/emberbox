@@ -6,3 +6,6 @@
 vmlinux
 firecracker
 jailer
+
+__pycache__/
+*.pyc
