@@ -21,21 +21,7 @@ AI browser agents usually force an ugly choice: run Chrome on your own desktop (
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    Agent["AI Agent<br/>(Claude / Cursor / Local LLM)"] -->|"Playwright MCP (:8931+N)"| VM
-    Triage["Human UI or<br/>AI Triage Agent"] <-->|"REST / SSE / Control MCP (:18085)"| Ember["emberbox (Rust)"]
-    Human["You (Browser / Mobile)"] <-->|"noVNC (:6080+N)"| VM
-    subgraph VM["Firecracker MicroVM (KVM, dedicated kernel)"]
-        Chrome["Real Google Chrome<br/>(webdriver=false, persistent profile)"]
-        MCP["@playwright/mcp (CDP)"]
-        VNC["Xvfb + openbox + noVNC"]
-        MCP --> Chrome
-        VNC --> Chrome
-    end
-    VM -->|"ONLY allowed egress<br/>(nftables DROP all else)"| Proxy["Built-in Freeze-on-Ask<br/>Allowlist Proxy (anti-SSRF)"]
-    Proxy -->|"Approved public domains only"| Internet(("Internet"))
-```
+![Emberbox Architecture](docs/architecture.png)
 
 ---
 
