@@ -4,6 +4,7 @@ After=network-online.target
 
 [Service]
 Type=simple
+KillMode=process
 EnvironmentFile=/etc/fc-browser.env
 ExecStart=/usr/local/bin/fc-browser serve
 Restart=always
