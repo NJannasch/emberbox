@@ -129,6 +129,22 @@ See [python/examples/triage_agent.py](python/examples/triage_agent.py) for a com
 
 ---
 
+## Zero-Dependency Go SDK
+
+```go
+import "github.com/NJannasch/emberbox/go/emberbox"
+
+client := emberbox.New("http://127.0.0.1:18085", token)
+sess, _ := client.CreateSession(ctx, emberbox.CreateOptions{
+    Name:      "linkedin",
+    Template:  "chrome",
+    Allowlist: "*.linkedin.com\n*.licdn.com\n",
+})
+_, _ = client.Snapshot(ctx, sess.Name, "logged-in", false)
+```
+
+---
+
 ## Pluggable VM Templates
 
 Templates live in `<EMBERBOX_DIR>/templates/<name>/` (`rootfs.ext4` + `template.json`):
