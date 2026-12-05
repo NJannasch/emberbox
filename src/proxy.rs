@@ -121,7 +121,7 @@ impl SessionProxy {
     pub fn recent_blocked(&self) -> Vec<BlockedDomainEvent> {
         let st = self.state.lock().unwrap();
         let mut out: Vec<_> = st.recent_blocked.values().cloned().collect();
-        out.sort_by(|a, b| b.last_seen_unix.cmp(&a.last_seen_unix));
+        out.sort_by_key(|b| std::cmp::Reverse(b.last_seen_unix));
         out.truncate(25);
         out
     }
@@ -514,7 +514,7 @@ mod tests {
     #[test]
     fn blocks_private_and_cgnat_ips() {
         assert!(is_private_or_local("127.0.0.1".parse().unwrap()));
-        assert!(is_private_or_local("192.168.178.155".parse().unwrap()));
+        assert!(is_private_or_local("192.168.1.10".parse().unwrap()));
         assert!(is_private_or_local("10.0.0.1".parse().unwrap()));
         assert!(is_private_or_local("100.64.0.1".parse().unwrap()));
         assert!(!is_private_or_local("93.184.216.34".parse().unwrap()));

@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust:
+    name: Rust (test, clippy, release build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build --release
+
+  go-sdk:
+    name: Go SDK (vet & race tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: go/go.mod
+      - run: go vet ./...
+      - run: go test -race -v ./...
+
+  python-sdk-and-scripts:
+    name: Python SDK & Shell Scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m py_compile python/emberbox/__init__.py python/emberbox/client.py python/examples/triage_agent.py
+      - run: PYTHONPATH=python python3 -c "import emberbox; c = emberbox.EmberboxClient('http://127.0.0.1:18085', 'tok'); assert c.session('demo').name == 'demo'"
+      - run: bash -n scripts/setup.sh templates/chrome/build.sh

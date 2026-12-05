@@ -44,11 +44,11 @@ mod tests {
 
     #[test]
     fn cidr_allowlist_checks() {
-        let lan: IpNet = "192.168.178.0/24".parse().unwrap();
-        let single: IpNet = "192.168.178.136/32".parse().unwrap();
-        assert!(ip_allowed("192.168.178.85".parse().unwrap(), &lan));
+        let lan: IpNet = "192.168.1.0/24".parse().unwrap();
+        let single: IpNet = "192.168.1.20/32".parse().unwrap();
+        assert!(ip_allowed("192.168.1.85".parse().unwrap(), &lan));
         assert!(!ip_allowed("10.0.0.5".parse().unwrap(), &lan));
-        assert!(ip_allowed("192.168.178.136".parse().unwrap(), &single));
-        assert!(!ip_allowed("192.168.178.85".parse().unwrap(), &single));
+        assert!(ip_allowed("192.168.1.20".parse().unwrap(), &single));
+        assert!(!ip_allowed("192.168.1.85".parse().unwrap(), &single));
     }
 }
