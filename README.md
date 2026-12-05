@@ -171,3 +171,14 @@ All routes require `Authorization: Bearer $EMBERBOX_API_TOKEN`:
 - `GET/PUT /sessions/{name}/allowlist` · `PUT /sessions/{name}/ask-mode`
 - `GET /sessions/{name}/requests` · `POST /sessions/{name}/requests/{id}` · `GET /sessions/{name}/events` *(SSE)*
 - Auto-idle freeze: `emberbox serve --idle-freeze-min 15` snapshots (`auto-idle`) and stops idle microVMs automatically (`0%` CPU / `0` RAM), ready to `thaw` in ~5 ms.
+
+---
+
+## License
+
+Dual-licensed under either of:
+
+- [MIT License](LICENSE-MIT)
+- [Apache License, Version 2.0](LICENSE-APACHE)
+
+at your option.

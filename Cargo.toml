@@ -3,7 +3,7 @@ name = "emberbox"
 version = "0.4.0"
 edition = "2021"
 description = "Self-contained Rust Firecracker microVM browser sandbox with built-in Freeze-on-Ask domain-allowlist proxy, noVNC, Playwright MCP, and ~5ms snapshot/restore"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 
 [dependencies]
 anyhow = "1"

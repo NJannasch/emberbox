@@ -8,7 +8,7 @@ version = "0.4.0"
 description = "Zero-dependency Python SDK for Emberbox Firecracker microVM browser sandboxes with Freeze-on-Ask triage"
 readme = "../README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = { text = "MIT OR Apache-2.0" }
 dependencies = []
 
 [tool.setuptools.packages.find]
