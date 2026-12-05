@@ -1,0 +1,8 @@
+/target
+*.env
+!deploy/*.env.example
+*.ext4
+*.snap
+vmlinux
+firecracker
+jailer

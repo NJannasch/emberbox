@@ -1,0 +1,17 @@
+[package]
+name = "fc-browser"
+version = "0.1.0"
+edition = "2021"
+description = "Isolated multi-session Firecracker Chrome microVM manager with nftables egress lockdown, noVNC, Playwright MCP, and millisecond snapshot/restore"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+clap = { version = "4", features = ["derive", "env"] }
+ipnet = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

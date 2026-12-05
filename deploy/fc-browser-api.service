@@ -1,0 +1,13 @@
+[Unit]
+Description=Firecracker Browser Sandbox Control API
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/fc-browser.env
+ExecStart=/usr/local/bin/fc-browser serve
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
