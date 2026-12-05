@@ -43,16 +43,24 @@ sudo emberbox restore default clean
 sudo emberbox serve
 ```
 
-## HTTP / SSE Control API (`emberbox serve`)
+## HTTP / SSE / MCP Control API (`emberbox serve`)
 
 Protected by `Authorization: Bearer $EMBERBOX_API_TOKEN`:
 
 - `GET /health`
+- `POST /mcp` *(Control-Plane Streamable HTTP MCP — 11 tools for session lifecycle, snapshots, FS diff, and Freeze-on-Ask triage)*
 - `GET /sessions` / `POST /sessions`
-- `GET /sessions/{name}/inspect`
-- `POST /sessions/{name}/start|stop|snapshot|restore`
+- `GET /sessions/{name}/inspect` / `GET /sessions/{name}/diff?snap=<snap>`
+- `POST /sessions/{name}/start|stop|thaw|snapshot|restore`
 - `GET /sessions/{name}/vnc-password` / `POST /sessions/{name}/vnc-password`
 - `GET /sessions/{name}/allowlist` / `PUT /sessions/{name}/allowlist`
 - `PUT /sessions/{name}/ask-mode`
 - `GET /sessions/{name}/requests` / `POST /sessions/{name}/requests/{id}`
 - `GET /sessions/{name}/events` *(SSE stream of live `domain_request` events)*
+
+### CLI Extras
+
+- `emberbox doctor` — 1-second preflight check (`/dev/kvm`, `nft`, `ip`, `debugfs`, Firecracker assets)
+- `emberbox diff <session> <snap> [--path /home/browser/Downloads]` — host-side out-of-band FS diff
+- `emberbox mcp` — stdio Control-Plane MCP server (for Claude Code, Cursor, Codex)
+- `emberbox serve --idle-freeze-min 15` — auto-snapshots (`auto-idle`) and stops idle microVMs to 0% CPU / 0 RAM, ready to `thaw` in ~5 ms

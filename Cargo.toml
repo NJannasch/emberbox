@@ -1,6 +1,6 @@
 [package]
 name = "emberbox"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Self-contained Rust Firecracker microVM browser sandbox with built-in Freeze-on-Ask domain-allowlist proxy, noVNC, Playwright MCP, and ~5ms snapshot/restore"
 license = "MIT"

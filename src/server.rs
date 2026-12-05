@@ -1,8 +1,10 @@
 use crate::config::{validate_name, HostConfig};
+use crate::diff;
+use crate::mcp;
 use crate::proxy::SessionProxy;
 use crate::session;
 use anyhow::{Context, Result};
-use axum::extract::{Path as AxumPath, State};
+use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, post, put};
@@ -13,13 +15,21 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tracing::{info, warn};
+
+struct IdleTrack {
+    last_bytes: u64,
+    last_active: Instant,
+}
 
 struct AppState {
     cfg: HostConfig,
     token: String,
+    idle_freeze_min: u64,
     proxies: Mutex<HashMap<String, SessionProxy>>,
+    idle: Mutex<HashMap<String, IdleTrack>>,
 }
 
 impl AppState {
@@ -88,7 +98,13 @@ async fn health(
     headers: HeaderMap,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     check_auth(&headers, &st.token)?;
-    Ok(Json(json!({ "ok": true, "builtin_proxy": st.cfg.builtin_proxy })))
+    Ok(Json(json!({
+        "ok": true,
+        "version": env!("CARGO_PKG_VERSION"),
+        "builtin_proxy": st.cfg.builtin_proxy,
+        "idle_freeze_min": st.idle_freeze_min,
+        "mcp_endpoint": "/mcp"
+    })))
 }
 
 async fn list_sessions(
@@ -409,27 +425,148 @@ async fn stream_events(
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
-pub async fn serve(cfg: HostConfig, listen: &str, token: String) -> Result<()> {
+#[derive(Deserialize)]
+struct DiffQuery {
+    snap: String,
+    #[serde(default)]
+    path: Option<String>,
+}
+
+async fn diff_session_api(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(name): AxumPath<String>,
+    Query(q): Query<DiffQuery>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    check_auth(&headers, &st.token)?;
+    let cfg = st.cfg.clone();
+    let guest_path = q.path.unwrap_or_else(|| "/home/browser/Downloads".into());
+    let report = tokio::task::spawn_blocking(move || diff::diff_session(&cfg, &name, &q.snap, &guest_path))
+        .await
+        .map_err(bad_req)?
+        .map_err(bad_req)?;
+    Ok(Json(serde_json::to_value(report).map_err(bad_req)?))
+}
+
+async fn thaw_session(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(name): AxumPath<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    check_auth(&headers, &st.token)?;
+    let _ = st.proxy_for_name(&name);
+    let cfg = st.cfg.clone();
+    let (out, info) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let snap_exists = session::session_dir(&cfg, &name)
+            .join("snapshots/auto-idle/vmstate.snap")
+            .exists();
+        let out = if snap_exists {
+            session::restore(&cfg, &name, "auto-idle")?
+        } else {
+            session::start(&cfg, &name)?
+        };
+        let info = session::inspect(&cfg, &name)?;
+        Ok((out, info))
+    })
+    .await
+    .map_err(bad_req)?
+    .map_err(bad_req)?;
+    Ok(Json(json!({ "output": out, "session": info })))
+}
+
+async fn mcp_http(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    check_auth(&headers, &st.token)?;
+    let st_clone = st.clone();
+    let resp = tokio::task::spawn_blocking(move || {
+        mcp::handle_jsonrpc(
+            &st_clone.cfg,
+            |name| st_clone.proxy_for_name(name).ok(),
+            &req,
+        )
+    })
+    .await
+    .map_err(bad_req)?;
+    Ok(Json(resp.unwrap_or_else(|| json!({ "ok": true }))))
+}
+
+pub async fn serve(cfg: HostConfig, listen: &str, token: String, idle_freeze_min: u64) -> Result<()> {
     let state = Arc::new(AppState {
         cfg: cfg.clone(),
         token,
+        idle_freeze_min,
         proxies: Mutex::new(HashMap::new()),
+        idle: Mutex::new(HashMap::new()),
     });
 
-    // Spawn built-in proxies for any already-existing sessions on startup.
     if cfg.builtin_proxy {
         for m in session::all_sessions(&cfg) {
             state.get_or_spawn_proxy(&m);
         }
     }
 
+    // Optional Auto-Idle Freeze supervisor: snapshots + stops idle sessions to 0% CPU / 0 RAM.
+    if idle_freeze_min > 0 {
+        let st_bg = state.clone();
+        tokio::spawn(async move {
+            let threshold = Duration::from_secs(idle_freeze_min * 60);
+            let mut ticker = tokio::time::interval(Duration::from_secs(60));
+            loop {
+                ticker.tick().await;
+                let cfg_c = st_bg.cfg.clone();
+                let list = tokio::task::spawn_blocking(move || session::list(&cfg_c))
+                    .await
+                    .unwrap_or_default();
+                let now = Instant::now();
+                let mut to_freeze = Vec::new();
+                {
+                    let mut map = st_bg.idle.lock().unwrap();
+                    for s in list {
+                        if !s.running {
+                            map.remove(&s.name);
+                            continue;
+                        }
+                        let bytes = s.tap_rx_bytes + s.tap_tx_bytes;
+                        let entry = map.entry(s.name.clone()).or_insert(IdleTrack {
+                            last_bytes: bytes,
+                            last_active: now,
+                        });
+                        if bytes != entry.last_bytes {
+                            entry.last_bytes = bytes;
+                            entry.last_active = now;
+                        } else if now.duration_since(entry.last_active) >= threshold {
+                            to_freeze.push(s.name.clone());
+                            map.remove(&s.name);
+                        }
+                    }
+                }
+                for name in to_freeze {
+                    let cfg_f = st_bg.cfg.clone();
+                    info!("auto-idle: freezing idle session {name:?} after {idle_freeze_min}m");
+                    let _ = tokio::task::spawn_blocking(move || -> Result<()> {
+                        session::snapshot(&cfg_f, &name, "auto-idle", true)?;
+                        session::stop(&cfg_f, &name)?;
+                        Ok(())
+                    })
+                    .await;
+                }
+            }
+        });
+    }
+
     let app = Router::new()
         .route("/health", get(health))
+        .route("/mcp", post(mcp_http))
         .route("/sessions", get(list_sessions).post(create_session))
         .route("/sessions/{name}/inspect", get(inspect_session))
+        .route("/sessions/{name}/diff", get(diff_session_api))
         .route("/sessions/{name}/vnc-password", get(get_vnc_pw).post(set_vnc_pw))
         .route("/sessions/{name}/start", post(start_session))
         .route("/sessions/{name}/stop", post(stop_session))
+        .route("/sessions/{name}/thaw", post(thaw_session))
         .route("/sessions/{name}/snapshot", post(snapshot_session))
         .route("/sessions/{name}/restore", post(restore_session))
         .route("/sessions/{name}/allowlist", get(get_allowlist).put(set_allowlist))
@@ -442,7 +579,10 @@ pub async fn serve(cfg: HostConfig, listen: &str, token: String) -> Result<()> {
     let listener = TcpListener::bind(listen)
         .await
         .with_context(|| format!("bind emberbox API on {listen}"))?;
-    info!("emberbox API listening on {listen} (builtin_proxy={})", cfg.builtin_proxy);
+    info!(
+        "emberbox API listening on {listen} (builtin_proxy={}, idle_freeze_min={}, mcp=/mcp)",
+        cfg.builtin_proxy, idle_freeze_min
+    );
     axum::serve(listener, app).await?;
     Ok(())
 }
