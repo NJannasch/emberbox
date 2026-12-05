@@ -1,8 +1,16 @@
 # Emberbox
 
+[![CI](https://github.com/NJannasch/emberbox/actions/workflows/ci.yml/badge.svg)](https://github.com/NJannasch/emberbox/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/NJannasch/emberbox?color=orange)](https://github.com/NJannasch/emberbox/releases/latest)
+[![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](LICENSE-MIT)
+[![Binary](https://img.shields.io/badge/binary-5.1%20MiB%20Rust-f97316)](https://github.com/NJannasch/emberbox/releases/latest)
+[![Blog](https://img.shields.io/badge/deep%20dive-njannasch.dev-10b981)](https://njannasch.dev/blog/emberbox-5ms-firecracker-chrome-microvms/)
+
 > **Hardware-isolated Chrome microVMs for AI agents — with 5 ms frozen snapshots, live noVNC co-piloting, and Freeze-on-Ask domain approvals.**
 
 Single **`5 MiB` Rust binary**. Zero Docker. Zero Kubernetes. Zero Postgres. Runs on any Linux `x86_64` host with `/dev/kvm` (bare metal, Proxmox, or nested-virt cloud VM).
+
+![Emberbox Demo: 5.1 ms warm restore, Freeze-on-Ask blocking exfiltration, out-of-band debugfs audit, and 0 MiB auto-idle freeze](docs/demo.gif)
 
 ---
 
@@ -53,8 +61,13 @@ AI browser agents usually force an ugly choice: run Chrome on your own desktop (
 **Prerequisites:** Any Linux `x86_64` host with `/dev/kvm` and `nftables`, `iproute2`, `e2fsprogs` (`setup.sh` installs them automatically on Debian/Ubuntu/Proxmox).
 
 ```bash
-git clone https://github.com/NJannasch/emberbox && cd emberbox
-cargo build --release
+# Option A: Grab the prebuilt 5.1 MiB binary (no Rust toolchain needed)
+curl -fsSL https://github.com/NJannasch/emberbox/releases/latest/download/emberbox-v0.4.0-linux-x86_64.tar.gz | tar -xz
+sudo install -m 0755 emberbox-v0.4.0-linux-x86_64/emberbox /usr/local/bin/emberbox
+git clone --depth 1 https://github.com/NJannasch/emberbox && cd emberbox
+
+# Option B: Build from source
+# git clone https://github.com/NJannasch/emberbox && cd emberbox && cargo build --release
 
 # 1-command host setup: installs prereqs, builds the `chrome` template,
 # generates /etc/emberbox.env with a random token, and runs `emberbox doctor`
@@ -157,6 +170,13 @@ All routes require `Authorization: Bearer $EMBERBOX_API_TOKEN`:
 - `GET/PUT /sessions/{name}/allowlist` · `PUT /sessions/{name}/ask-mode`
 - `GET /sessions/{name}/requests` · `POST /sessions/{name}/requests/{id}` · `GET /sessions/{name}/events` *(SSE)*
 - Auto-idle freeze: `emberbox serve --idle-freeze-min 15` snapshots (`auto-idle`) and stops idle microVMs automatically (`0%` CPU / `0` RAM), ready to `thaw` in ~5 ms.
+
+---
+
+## Related Projects
+
+- Need **rootless Linux 7.x sandboxes on macOS, Windows, or Linux without `/dev/kvm`** (for CLI tools, Copy-on-Write `:cow` code workspaces, or wrapping untrusted `npx`/`uvx` MCP servers)? Check out **[`unkernel-rs`](https://github.com/NJannasch/unkernel-rs)** (`pip install unkernel-rs` / `cargo install unkernel-rs`).
+- Engineering deep-dive & benchmarks: **[5 ms Chrome MicroVMs for AI Agents on `njannasch.dev`](https://njannasch.dev/blog/emberbox-5ms-firecracker-chrome-microvms/)**.
 
 ---
 
