@@ -45,12 +45,24 @@ pub fn render_nftables(cfg: &HostConfig, active: &[SessionMeta]) -> String {
         "  chain input {".to_string(),
         "    type filter hook input priority -10; policy accept;".to_string(),
         r#"    iifname "fc-br*" ct state established,related accept"#.to_string(),
+    ];
+
+    if cfg.builtin_proxy {
+        for m in active {
+            lines.push(format!(
+                r#"    iifname "{}" ip saddr {} ip daddr {} tcp dport {} accept"#,
+                m.tap, m.guest_ip, m.host_ip, m.proxy_port
+            ));
+        }
+    }
+
+    lines.extend([
         r#"    iifname "fc-br*" drop"#.to_string(),
         format!(
             "    ip daddr {} tcp dport {} ip saddr != {} drop",
             cfg.host_lan_ip, cfg.api_port, cfg.proxy_host_ip
         ),
-    ];
+    ]);
 
     for m in active {
         lines.push(format!(
@@ -72,10 +84,12 @@ pub fn render_nftables(cfg: &HostConfig, active: &[SessionMeta]) -> String {
     ]);
 
     for m in active {
-        lines.push(format!(
-            r#"    iifname "{}" ip saddr {} ip daddr {} tcp dport {} accept"#,
-            m.tap, m.guest_ip, cfg.proxy_host_ip, m.proxy_port
-        ));
+        if !cfg.builtin_proxy {
+            lines.push(format!(
+                r#"    iifname "{}" ip saddr {} ip daddr {} tcp dport {} accept"#,
+                m.tap, m.guest_ip, cfg.proxy_host_ip, m.proxy_port
+            ));
+        }
         lines.push(format!(
             r#"    oifname "{}" ip saddr {} ip daddr {} tcp dport 6080 accept"#,
             m.tap, cfg.lan_cidr, m.guest_ip
@@ -163,6 +177,7 @@ mod tests {
             base_proxy_port: 8899,
             base_novnc_port: 6080,
             base_mcp_port: 8931,
+            builtin_proxy: false,
         };
         let s = SessionMeta::new_for_slot(&cfg, "linkedin", 1, 2, 2560, "https://www.linkedin.com");
         let nft = render_nftables(&cfg, &[s]);

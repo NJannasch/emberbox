@@ -1,8 +1,8 @@
 use std::env;
 use std::path::PathBuf;
 
-/// Runtime configuration loaded from environment variables (or sensible defaults).
-/// Host-specific LAN IPs and tokens live in `/etc/fc-browser.env`, never in source.
+/// Runtime configuration loaded from `EMBERBOX_*` environment variables
+/// (with `FC_*` fallbacks for backward compatibility).
 #[derive(Debug, Clone)]
 pub struct HostConfig {
     pub base_dir: PathBuf,
@@ -14,34 +14,47 @@ pub struct HostConfig {
     pub base_proxy_port: u16,
     pub base_novnc_port: u16,
     pub base_mcp_port: u16,
+    /// When true, emberbox runs its own built-in HTTP/CONNECT allowlist &
+    /// Freeze-on-Ask proxy per session (bound on each session's TAP host IP
+    /// `172.16.10.<4*slot+1>:<proxy_port>`). When false, egress is routed to
+    /// an external proxy at `proxy_host_ip:<proxy_port>`.
+    pub builtin_proxy: bool,
+}
+
+fn env_either(primary: &str, fallback: &str, default: &str) -> String {
+    env::var(primary)
+        .or_else(|_| env::var(fallback))
+        .unwrap_or_else(|_| default.to_string())
+}
+
+fn env_u16(primary: &str, fallback: &str, default: u16) -> u16 {
+    env::var(primary)
+        .or_else(|_| env::var(fallback))
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 
 impl HostConfig {
     pub fn from_env() -> Self {
+        let builtin_proxy = env::var("EMBERBOX_BUILTIN_PROXY")
+            .map(|v| matches!(v.to_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or(true);
         Self {
-            base_dir: PathBuf::from(
-                env::var("FC_BROWSER_DIR").unwrap_or_else(|_| "/opt/firecracker-browser".into()),
-            ),
-            host_lan_ip: env::var("FC_HOST_LAN_IP").unwrap_or_else(|_| "127.0.0.1".into()),
-            lan_cidr: env::var("FC_LAN_CIDR").unwrap_or_else(|_| "192.168.0.0/16".into()),
-            proxy_host_ip: env::var("FC_PROXY_HOST_IP").unwrap_or_else(|_| "127.0.0.1".into()),
-            lan_iface: env::var("FC_LAN_IF").unwrap_or_else(|_| "vmbr0".into()),
-            api_port: env::var("FC_API_PORT")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(18085),
-            base_proxy_port: env::var("FC_BASE_PROXY_PORT")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(8899),
-            base_novnc_port: env::var("FC_BASE_NOVNC_PORT")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(6080),
-            base_mcp_port: env::var("FC_BASE_MCP_PORT")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(8931),
+            base_dir: PathBuf::from(env_either(
+                "EMBERBOX_DIR",
+                "FC_BROWSER_DIR",
+                "/opt/firecracker-browser",
+            )),
+            host_lan_ip: env_either("EMBERBOX_HOST_LAN_IP", "FC_HOST_LAN_IP", "127.0.0.1"),
+            lan_cidr: env_either("EMBERBOX_LAN_CIDR", "FC_LAN_CIDR", "192.168.0.0/16"),
+            proxy_host_ip: env_either("EMBERBOX_PROXY_HOST_IP", "FC_PROXY_HOST_IP", "127.0.0.1"),
+            lan_iface: env_either("EMBERBOX_LAN_IF", "FC_LAN_IF", "vmbr0"),
+            api_port: env_u16("EMBERBOX_API_PORT", "FC_API_PORT", 18085),
+            base_proxy_port: env_u16("EMBERBOX_BASE_PROXY_PORT", "FC_BASE_PROXY_PORT", 8899),
+            base_novnc_port: env_u16("EMBERBOX_BASE_NOVNC_PORT", "FC_BASE_NOVNC_PORT", 6080),
+            base_mcp_port: env_u16("EMBERBOX_BASE_MCP_PORT", "FC_BASE_MCP_PORT", 8931),
+            builtin_proxy,
         }
     }
 

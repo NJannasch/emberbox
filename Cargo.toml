@@ -1,14 +1,16 @@
 [package]
-name = "fc-browser"
-version = "0.1.0"
+name = "emberbox"
+version = "0.2.0"
 edition = "2021"
-description = "Isolated multi-session Firecracker Chrome microVM manager with nftables egress lockdown, noVNC, Playwright MCP, and millisecond snapshot/restore"
+description = "Self-contained Rust Firecracker microVM browser sandbox with built-in Freeze-on-Ask domain-allowlist proxy, noVNC, Playwright MCP, and ~5ms snapshot/restore"
 license = "MIT"
 
 [dependencies]
 anyhow = "1"
+async-stream = "0.3"
 axum = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
+futures-util = "0.3"
 ipnet = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

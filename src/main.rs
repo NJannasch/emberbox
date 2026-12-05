@@ -2,18 +2,21 @@ mod bridge;
 mod config;
 mod fc_api;
 mod net;
+mod proxy;
 mod server;
 mod session;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use config::HostConfig;
+use std::net::IpAddr;
+use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(
-    name = "fc-browser",
+    name = "emberbox",
     version,
-    about = "Isolated multi-session Firecracker Chrome microVM manager with nftables egress lockdown, noVNC, Playwright MCP, and millisecond snapshot/restore"
+    about = "Self-contained Rust Firecracker microVM browser sandbox with built-in Freeze-on-Ask domain-allowlist proxy, noVNC, Playwright MCP, and ~5ms snapshot/restore"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -51,7 +54,7 @@ enum Commands {
     VncPassword { name: String },
     /// Set a session's VNC password safely (preserves Chrome profile)
     SetVncPassword { name: String, password: String },
-    /// Host-side VMI inspect (PID, RSS, TAP bytes, endpoints, snapshots)
+    /// Host-side inspect (PID, RSS, TAP bytes, endpoints, snapshots)
     Inspect { name: String },
     /// List all browser sessions as JSON
     List,
@@ -61,12 +64,21 @@ enum Commands {
         target_addr: String,
         allow_cidr: String,
     },
-    /// Run the authenticated Bearer-token HTTP control API
+    /// Run a standalone Freeze-on-Ask HTTP/CONNECT allowlist proxy
+    Proxy {
+        #[arg(long, default_value = "127.0.0.1:8899")]
+        listen: String,
+        #[arg(long)]
+        allowlist: PathBuf,
+        #[arg(long)]
+        client_ip: Option<IpAddr>,
+    },
+    /// Run the authenticated Bearer-token HTTP/SSE control API
     Serve {
-        #[arg(long, env = "FC_API_LISTEN")]
+        #[arg(long, env = "EMBERBOX_API_LISTEN")]
         listen: Option<String>,
-        #[arg(long, env = "FC_BROWSER_API_TOKEN", default_value = "")]
-        token: String,
+        #[arg(long, env = "EMBERBOX_API_TOKEN")]
+        token: Option<String>,
     },
 }
 
@@ -75,7 +87,7 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "fc_browser=info".into()),
+                .unwrap_or_else(|_| "emberbox=info".into()),
         )
         .init();
 
@@ -120,9 +132,20 @@ async fn main() -> Result<()> {
         } => {
             bridge::run_bridge(&listen_addr, &target_addr, &allow_cidr).await?;
         }
+        Commands::Proxy {
+            listen,
+            allowlist,
+            client_ip,
+        } => {
+            let p = proxy::SessionProxy::new("standalone".into(), allowlist);
+            p.serve(listen, client_ip).await?;
+        }
         Commands::Serve { listen, token } => {
             let addr = listen.unwrap_or_else(|| format!("{}:{}", cfg.host_lan_ip, cfg.api_port));
-            server::serve(cfg, &addr, token).await?;
+            let tok = token
+                .or_else(|| std::env::var("FC_BROWSER_API_TOKEN").ok())
+                .unwrap_or_default();
+            server::serve(cfg, &addr, tok).await?;
         }
     }
 

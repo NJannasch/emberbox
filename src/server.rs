@@ -1,20 +1,55 @@
 use crate::config::{validate_name, HostConfig};
+use crate::proxy::SessionProxy;
 use crate::session;
 use anyhow::{Context, Result};
 use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{get, post};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex};
 use tokio::net::TcpListener;
-use tracing::info;
+use tracing::{info, warn};
 
-#[derive(Clone)]
 struct AppState {
     cfg: HostConfig,
     token: String,
+    proxies: Mutex<HashMap<String, SessionProxy>>,
+}
+
+impl AppState {
+    fn get_or_spawn_proxy(&self, meta: &session::SessionMeta) -> SessionProxy {
+        let mut map = self.proxies.lock().unwrap();
+        if let Some(p) = map.get(&meta.name) {
+            return p.clone();
+        }
+        let allow_path = session::session_dir(&self.cfg, &meta.name).join("allowlist.txt");
+        let proxy = SessionProxy::new(meta.name.clone(), allow_path);
+        map.insert(meta.name.clone(), proxy.clone());
+        drop(map);
+
+        if self.cfg.builtin_proxy {
+            let listen = format!("{}:{}", meta.host_ip, meta.proxy_port);
+            let guest_ip: Option<IpAddr> = meta.guest_ip.parse().ok();
+            let p_clone = proxy.clone();
+            tokio::spawn(async move {
+                if let Err(e) = p_clone.serve(listen.clone(), guest_ip).await {
+                    warn!("built-in proxy {listen} stopped: {e}");
+                }
+            });
+        }
+        proxy
+    }
+
+    fn proxy_for_name(&self, name: &str) -> Result<SessionProxy> {
+        let meta = session::load_meta(&self.cfg, name)?;
+        Ok(self.get_or_spawn_proxy(&meta))
+    }
 }
 
 fn check_auth(headers: &HeaderMap, expected: &str) -> Result<(), (StatusCode, Json<Value>)> {
@@ -29,7 +64,6 @@ fn check_auth(headers: &HeaderMap, expected: &str) -> Result<(), (StatusCode, Js
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     let want = format!("Bearer {expected}");
-    // Constant-time-ish length + byte XOR comparison
     if got.len() != want.len()
         || got
             .bytes()
@@ -54,7 +88,7 @@ async fn health(
     headers: HeaderMap,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     check_auth(&headers, &st.token)?;
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(json!({ "ok": true, "builtin_proxy": st.cfg.builtin_proxy })))
 }
 
 async fn list_sessions(
@@ -82,6 +116,10 @@ struct CreateReq {
     slot: Option<u16>,
     #[serde(default)]
     auto_start: Option<bool>,
+    #[serde(default)]
+    allowlist: Option<String>,
+    #[serde(default)]
+    ask_mode: Option<bool>,
 }
 
 async fn create_session(
@@ -103,13 +141,27 @@ async fn create_session(
     let vcpu = req.vcpu.unwrap_or(2);
     let auto_start = req.auto_start.unwrap_or(true);
     let slot = req.slot;
+    let name_c = name.clone();
 
+    let meta = tokio::task::spawn_blocking(move || session::create(&cfg, &name_c, slot, vcpu, mem, &url))
+        .await
+        .map_err(bad_req)?
+        .map_err(bad_req)?;
+
+    let proxy = st.get_or_spawn_proxy(&meta);
+    if let Some(al) = req.allowlist {
+        proxy.write_allowlist(&al).map_err(bad_req)?;
+    }
+    if let Some(ask) = req.ask_mode {
+        proxy.set_ask_mode(ask);
+    }
+
+    let cfg2 = st.cfg.clone();
     let info = tokio::task::spawn_blocking(move || -> Result<session::SessionInspect> {
-        session::create(&cfg, &name, slot, vcpu, mem, &url)?;
         if auto_start {
-            session::start(&cfg, &name)?;
+            session::start(&cfg2, &name)?;
         }
-        session::inspect(&cfg, &name)
+        session::inspect(&cfg2, &name)
     })
     .await
     .map_err(bad_req)?
@@ -172,6 +224,7 @@ async fn start_session(
     AxumPath(name): AxumPath<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     check_auth(&headers, &st.token)?;
+    let _ = st.proxy_for_name(&name);
     let cfg = st.cfg.clone();
     let (out, info) = tokio::task::spawn_blocking(move || -> Result<_> {
         let out = session::start(&cfg, &name)?;
@@ -240,6 +293,7 @@ async fn restore_session(
     Json(req): Json<RestoreReq>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     check_auth(&headers, &st.token)?;
+    let _ = st.proxy_for_name(&name);
     let cfg = st.cfg.clone();
     let (out, info) = tokio::task::spawn_blocking(move || -> Result<_> {
         let out = session::restore(&cfg, &name, &req.snap)?;
@@ -252,8 +306,123 @@ async fn restore_session(
     Ok(Json(json!({ "output": out, "session": info })))
 }
 
+async fn get_allowlist(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(name): AxumPath<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    check_auth(&headers, &st.token)?;
+    let p = st.proxy_for_name(&name).map_err(bad_req)?;
+    Ok(Json(json!({ "name": name, "allowlist": p.read_allowlist() })))
+}
+
+#[derive(Deserialize)]
+struct AllowlistReq {
+    allowlist: String,
+}
+
+async fn set_allowlist(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(name): AxumPath<String>,
+    Json(req): Json<AllowlistReq>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    check_auth(&headers, &st.token)?;
+    let p = st.proxy_for_name(&name).map_err(bad_req)?;
+    p.write_allowlist(&req.allowlist).map_err(bad_req)?;
+    Ok(Json(json!({ "status": "saved", "name": name, "allowlist": p.read_allowlist() })))
+}
+
+async fn list_requests(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(name): AxumPath<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    check_auth(&headers, &st.token)?;
+    let p = st.proxy_for_name(&name).map_err(bad_req)?;
+    Ok(Json(json!({
+        "session": name,
+        "ask_mode": p.ask_mode(),
+        "pending": p.pending_requests(),
+        "recent_blocked": p.recent_blocked(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct ResolveReq {
+    action: String,
+    #[serde(default)]
+    rule: Option<String>,
+}
+
+async fn resolve_request(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath((name, id)): AxumPath<(String, String)>,
+    Json(req): Json<ResolveReq>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    check_auth(&headers, &st.token)?;
+    let p = st.proxy_for_name(&name).map_err(bad_req)?;
+    let resolved = p
+        .resolve_request(&id, &req.action, req.rule.as_deref())
+        .map_err(bad_req)?;
+    Ok(Json(json!({
+        "status": "resolved",
+        "request": resolved,
+        "action": req.action,
+        "pending": p.pending_requests(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct AskModeReq {
+    ask_mode: bool,
+}
+
+async fn set_ask_mode(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(name): AxumPath<String>,
+    Json(req): Json<AskModeReq>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    check_auth(&headers, &st.token)?;
+    let p = st.proxy_for_name(&name).map_err(bad_req)?;
+    p.set_ask_mode(req.ask_mode);
+    Ok(Json(json!({ "status": "updated", "session": name, "ask_mode": p.ask_mode() })))
+}
+
+async fn stream_events(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(name): AxumPath<String>,
+) -> Result<Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>>, (StatusCode, Json<Value>)> {
+    check_auth(&headers, &st.token)?;
+    let p = st.proxy_for_name(&name).map_err(bad_req)?;
+    let mut rx = p.subscribe();
+    let stream = async_stream::stream! {
+        while let Ok(req) = rx.recv().await {
+            if let Ok(data) = serde_json::to_string(&req) {
+                yield Ok(Event::default().event("domain_request").data(data));
+            }
+        }
+    };
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}
+
 pub async fn serve(cfg: HostConfig, listen: &str, token: String) -> Result<()> {
-    let state = Arc::new(AppState { cfg, token });
+    let state = Arc::new(AppState {
+        cfg: cfg.clone(),
+        token,
+        proxies: Mutex::new(HashMap::new()),
+    });
+
+    // Spawn built-in proxies for any already-existing sessions on startup.
+    if cfg.builtin_proxy {
+        for m in session::all_sessions(&cfg) {
+            state.get_or_spawn_proxy(&m);
+        }
+    }
+
     let app = Router::new()
         .route("/health", get(health))
         .route("/sessions", get(list_sessions).post(create_session))
@@ -263,12 +432,17 @@ pub async fn serve(cfg: HostConfig, listen: &str, token: String) -> Result<()> {
         .route("/sessions/{name}/stop", post(stop_session))
         .route("/sessions/{name}/snapshot", post(snapshot_session))
         .route("/sessions/{name}/restore", post(restore_session))
+        .route("/sessions/{name}/allowlist", get(get_allowlist).put(set_allowlist))
+        .route("/sessions/{name}/requests", get(list_requests))
+        .route("/sessions/{name}/requests/{id}", post(resolve_request))
+        .route("/sessions/{name}/ask-mode", put(set_ask_mode))
+        .route("/sessions/{name}/events", get(stream_events))
         .with_state(state);
 
     let listener = TcpListener::bind(listen)
         .await
-        .with_context(|| format!("bind fc-browser API on {listen}"))?;
-    info!("fc-browser API listening on {listen}");
+        .with_context(|| format!("bind emberbox API on {listen}"))?;
+    info!("emberbox API listening on {listen} (builtin_proxy={})", cfg.builtin_proxy);
     axum::serve(listener, app).await?;
     Ok(())
 }

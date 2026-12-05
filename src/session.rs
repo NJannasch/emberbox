@@ -296,9 +296,14 @@ pub fn start(cfg: &HostConfig, name: &str) -> Result<String> {
         "/machine-config",
         Some(&json!({ "vcpu_count": meta.vcpu, "mem_size_mib": meta.mem_mib })),
     )?;
+    let proxy_host = if cfg.builtin_proxy {
+        meta.host_ip.as_str()
+    } else {
+        cfg.proxy_host_ip.as_str()
+    };
     let boot_args = format!(
         "console=ttyS0 reboot=k panic=1 pci=off init=/sbin/fc-init quiet fc.ip={}/30 fc.gw={} fc.proxy=http://{}:{} fc.session={} fc.starturl={}",
-        meta.guest_ip, meta.host_ip, cfg.proxy_host_ip, meta.proxy_port, meta.name, meta.start_url
+        meta.guest_ip, meta.host_ip, proxy_host, meta.proxy_port, meta.name, meta.start_url
     );
     fc_api::call(
         &sock,
@@ -649,7 +654,15 @@ pub fn inspect_meta(cfg: &HostConfig, meta: &SessionMeta) -> SessionInspect {
         tap_tx_bytes: tx,
         novnc: format!("http://{}:{}/vnc.html", cfg.host_lan_ip, meta.novnc_port),
         mcp: format!("http://{}:{}/mcp", cfg.host_lan_ip, meta.mcp_port),
-        proxy: format!("http://{}:{}", cfg.proxy_host_ip, meta.proxy_port),
+        proxy: format!(
+            "http://{}:{}",
+            if cfg.builtin_proxy {
+                &meta.host_ip
+            } else {
+                &cfg.proxy_host_ip
+            },
+            meta.proxy_port
+        ),
         snapshots: snaps,
     }
 }
