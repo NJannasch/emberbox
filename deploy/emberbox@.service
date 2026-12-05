@@ -1,0 +1,14 @@
+[Unit]
+Description=Emberbox Firecracker Browser Sandbox session (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/emberbox.env
+ExecStart=/usr/local/bin/emberbox start %i
+ExecStop=/usr/local/bin/emberbox stop %i
+
+[Install]
+WantedBy=multi-user.target

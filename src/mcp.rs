@@ -200,15 +200,16 @@ where
         }
         "emberbox_create_session" => {
             let name = req_str(args, "name")?;
-            let url = args
-                .get("start_url")
+            let tmpl = args
+                .get("template")
                 .and_then(|v| v.as_str())
-                .unwrap_or("https://example.com");
+                .unwrap_or("chrome");
+            let url = args.get("start_url").and_then(|v| v.as_str());
             let auto_start = args
                 .get("auto_start")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
-            session::create(cfg, name, None, 2, 2560, url)?;
+            session::create(cfg, name, tmpl, None, None, None, url)?;
             if let Some(al) = args.get("allowlist").and_then(|v| v.as_str()) {
                 if let Some(p) = lookup_proxy(name) {
                     p.write_allowlist(al)?;

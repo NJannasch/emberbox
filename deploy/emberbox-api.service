@@ -1,12 +1,12 @@
 [Unit]
-Description=Firecracker Browser Sandbox Control API
+Description=Emberbox Control API & Built-in Freeze-on-Ask Proxy
 After=network-online.target
 
 [Service]
 Type=simple
 KillMode=process
-EnvironmentFile=/etc/fc-browser.env
-ExecStart=/usr/local/bin/fc-browser serve
+EnvironmentFile=/etc/emberbox.env
+ExecStart=/usr/local/bin/emberbox serve
 Restart=always
 RestartSec=2
 

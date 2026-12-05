@@ -1,6 +1,7 @@
 use crate::config::{validate_name, HostConfig};
 use crate::fc_api;
 use crate::net::{delete_tap, ensure_tap, run_cmd, sync_nftables};
+use crate::template;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -27,10 +28,16 @@ pub struct SessionMeta {
     pub vcpu: u8,
     pub mem_mib: u32,
     pub start_url: String,
+    #[serde(default = "default_template_name")]
+    pub template: String,
     #[serde(default)]
     pub pid: i32,
     #[serde(default)]
     pub bridge_pids: Vec<i32>,
+}
+
+fn default_template_name() -> String {
+    "chrome".into()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -74,6 +81,7 @@ impl SessionMeta {
             vcpu,
             mem_mib,
             start_url: start_url.to_string(),
+            template: "chrome".to_string(),
             pid: 0,
             bridge_pids: Vec::new(),
         }
@@ -224,10 +232,11 @@ fn wait_for_socket(sock: &Path, timeout_ms: u64) -> Result<()> {
 pub fn create(
     cfg: &HostConfig,
     name: &str,
+    template_name: &str,
     slot_opt: Option<u16>,
-    vcpu: u8,
-    mem_mib: u32,
-    start_url: &str,
+    vcpu: Option<u8>,
+    mem_mib: Option<u32>,
+    start_url: Option<&str>,
 ) -> Result<SessionMeta> {
     if !validate_name(name, 24) {
         bail!("invalid session name {name:?} (lowercase a-z, 0-9, -, _)");
@@ -236,6 +245,7 @@ pub fn create(
     if sdir.exists() {
         bail!("session {name:?} already exists");
     }
+    let tmpl = template::resolve(cfg, template_name)?;
     let used: HashSet<u16> = all_sessions(cfg).into_iter().map(|m| m.slot).collect();
     let slot = match slot_opt {
         Some(s) => {
@@ -256,12 +266,23 @@ pub fn create(
         &[
             "--sparse=always",
             "--reflink=auto",
-            &cfg.base_rootfs().to_string_lossy(),
+            &tmpl.rootfs_path.to_string_lossy(),
             &rootfs.to_string_lossy(),
         ],
     )?;
 
-    let meta = SessionMeta::new_for_slot(cfg, name, slot, vcpu, mem_mib, start_url);
+    let mut meta = SessionMeta::new_for_slot(
+        cfg,
+        name,
+        slot,
+        vcpu.unwrap_or(tmpl.default_vcpu),
+        mem_mib.unwrap_or(tmpl.default_mem_mib),
+        start_url
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&tmpl.default_url),
+    );
+    meta.template = tmpl.name;
     save_meta(cfg, &meta)?;
     Ok(meta)
 }

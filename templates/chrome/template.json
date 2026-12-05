@@ -1,0 +1,8 @@
+{
+  "name": "chrome",
+  "description": "Ubuntu 24.04 + real Google Chrome + Xvfb (1440x900) + openbox + x11vnc/noVNC + @playwright/mcp",
+  "default_vcpu": 2,
+  "default_mem_mib": 2560,
+  "default_url": "https://example.com",
+  "init_path": "/sbin/fc-init"
+}

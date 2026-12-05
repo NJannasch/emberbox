@@ -8,6 +8,7 @@ mod net;
 mod proxy;
 mod server;
 mod session;
+mod template;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -33,17 +34,21 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Create a new isolated browser session (clones sparse ext4 base rootfs)
+    /// List installed Firecracker VM templates
+    Templates,
+    /// Create a new isolated browser session from a template (default: chrome)
     Create {
         name: String,
+        #[arg(long, default_value = "chrome")]
+        template: String,
         #[arg(long)]
         slot: Option<u16>,
-        #[arg(long, default_value_t = 2)]
-        vcpu: u8,
-        #[arg(long, default_value_t = 2560)]
-        mem: u32,
-        #[arg(long, default_value = "https://example.com")]
-        url: String,
+        #[arg(long)]
+        vcpu: Option<u8>,
+        #[arg(long)]
+        mem: Option<u32>,
+        #[arg(long)]
+        url: Option<String>,
     },
     /// Boot a browser session microVM with isolated TAP, nftables, and bridges
     Start { name: String },
@@ -129,14 +134,18 @@ async fn main() -> Result<()> {
                 std::process::exit(1);
             }
         }
+        Commands::Templates => {
+            println!("{}", serde_json::to_string_pretty(&template::list(&cfg))?);
+        }
         Commands::Create {
             name,
+            template: tmpl,
             slot,
             vcpu,
             mem,
             url,
         } => {
-            let meta = session::create(&cfg, &name, slot, vcpu, mem, &url)?;
+            let meta = session::create(&cfg, &name, &tmpl, slot, vcpu, mem, url.as_deref())?;
             println!("{}", serde_json::to_string_pretty(&meta)?);
         }
         Commands::Start { name } => println!("{}", session::start(&cfg, &name)?),

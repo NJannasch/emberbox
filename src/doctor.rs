@@ -63,23 +63,41 @@ pub fn run_doctor(cfg: &HostConfig) -> DoctorReport {
     }
 
     // 3. Firecracker & base image assets
-    for (label, path, req) in [
-        ("asset:firecracker", cfg.firecracker_bin(), true),
-        ("asset:vmlinux", cfg.kernel_path(), true),
-        ("asset:base-rootfs.ext4", cfg.base_rootfs(), true),
+    for (label, path) in [
+        ("asset:firecracker", cfg.firecracker_bin()),
+        ("asset:vmlinux", cfg.kernel_path()),
     ] {
         let ok = path.exists();
         checks.push(CheckItem {
             name: label.into(),
             ok,
-            required: req,
+            required: true,
             detail: if ok {
                 path.display().to_string()
             } else {
-                format!("missing at {} (run scripts/build-base-image.sh)", path.display())
+                format!("missing at {} (run sudo ./scripts/setup.sh)", path.display())
             },
         });
     }
+
+    let tmpls = crate::template::list(cfg);
+    checks.push(CheckItem {
+        name: "asset:templates".into(),
+        ok: !tmpls.is_empty(),
+        required: true,
+        detail: if !tmpls.is_empty() {
+            format!(
+                "installed: {}",
+                tmpls
+                    .iter()
+                    .map(|t| t.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        } else {
+            "none found (run sudo ./templates/chrome/build.sh)".into()
+        },
+    });
 
     // 4. IP forwarding (advisory — emberbox enables it automatically on start)
     let fwd = fs::read_to_string("/proc/sys/net/ipv4/ip_forward")

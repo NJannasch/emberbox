@@ -1,16 +1,115 @@
 # Emberbox
 
-**Emberbox** is a self-contained, single-binary Rust orchestrator for **isolated Firecracker Chrome microVMs** — built for AI agents (`Playwright MCP`), human-in-the-loop logins (`noVNC`), **~5 ms** frozen snapshot/restore, and **Freeze-on-Ask** egress approvals that can be triaged by humans *or* another AI agent.
+> **Hardware-isolated Chrome microVMs for AI agents — with 5 ms frozen snapshots, live noVNC co-piloting, and Freeze-on-Ask domain approvals.**
+
+Single **`5 MiB` Rust binary**. Zero Docker. Zero Kubernetes. Zero Postgres. Runs on any Linux `x86_64` host with `/dev/kvm` (bare metal, Proxmox, or nested-virt cloud VM).
+
+---
 
 ## Why Emberbox?
 
-- **True hardware KVM isolation:** Each browser session runs in its own Firecracker microVM (dedicated Linux kernel, runs cleanly side-by-side with Proxmox QEMU VMs on `/dev/kvm`).
-- **Real Google Chrome:** Boots Ubuntu 24.04 + `google-chrome-stable` (`webdriver: false`, desktop locale/fonts, persistent profile per session) + `Xvfb` + `openbox` + `x11vnc`/`noVNC` + `@playwright/mcp`.
-- **Zero-trust egress + built-in Freeze-on-Ask proxy:** Each session `N` gets an isolated point-to-point `/30` TAP (`fc-brN`, off the LAN broadcast domain). Host `nftables` drops all other outbound traffic (WAN, LAN, DNS, host ports) and routes egress strictly through the session's live-reloading domain-allowlist proxy (`anti-SSRF` blocks all RFC1918/loopback/CGNAT IPs).
-- **Human *or* AI-agent triage:** Enable `ask_mode` to pause non-allowlisted domain connections and stream `domain_request` events over REST + SSE — approve/deny from a UI or a security triage agent.
-- **~5 ms freeze & rollback:** Log into a site once via `noVNC`, call `emberbox snapshot <session> logged-in`, and restore that exact RAM + disk state in milliseconds.
+AI browser agents usually force an ugly choice: run Chrome on your own desktop (one prompt injection away from stealing every cookie you own), or spin up heavy Docker/cloud stacks that share a kernel and lose your logged-in state on every restart.
 
-## Python SDK (Zero Dependencies)
+**Emberbox** gives every agent session its own **Firecracker microVM** running **real Google Chrome**:
+
+- **5.1 ms freeze & rollback:** Log into LinkedIn, GitHub, or an internal portal once via `noVNC`, take a snapshot, and restore that exact RAM + disk state in **~5 ms** — or auto-freeze idle sessions to `0%` CPU / `0` RAM.
+- **Watch & co-pilot live:** Every session streams over `noVNC` so you can watch the agent click in real time and take over the mouse/keyboard for 2FA, logins, or CAPTCHAs.
+- **Zero-trust egress + Freeze-on-Ask:** Each microVM sits on an isolated point-to-point `/30` TAP (`fc-brN`, off your LAN broadcast domain). Host `nftables` drops **all** WAN, LAN, DNS, and host traffic except the session's built-in domain-allowlist proxy (`anti-SSRF` blocks all private/RFC1918/CGNAT IPs). Turn on **Freeze-on-Ask** to pause unknown domains and let a **human or a separate AI triage agent** approve/deny live over REST, SSE, or MCP.
+- **Native MCP (both ways):** Each microVM exposes `@playwright/mcp` (25 browser tools) **and** Emberbox itself exposes an 11-tool Control-Plane MCP (`emberbox mcp` stdio + `POST /mcp` HTTP).
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Agent["AI Agent<br/>(Claude / Cursor / Local LLM)"] -->|"Playwright MCP (:8931+N)"| VM
+    Triage["Human UI or<br/>AI Triage Agent"] <-->|"REST / SSE / Control MCP (:18085)"| Ember["emberbox (Rust)"]
+    Human["You (Browser / Mobile)"] <-->|"noVNC (:6080+N)"| VM
+    subgraph VM["Firecracker MicroVM (KVM, dedicated kernel)"]
+        Chrome["Real Google Chrome<br/>(webdriver=false, persistent profile)"]
+        MCP["@playwright/mcp (CDP)"]
+        VNC["Xvfb + openbox + noVNC"]
+        MCP --> Chrome
+        VNC --> Chrome
+    end
+    VM -->|"ONLY allowed egress<br/>(nftables DROP all else)"| Proxy["Built-in Freeze-on-Ask<br/>Allowlist Proxy (anti-SSRF)"]
+    Proxy -->|"Approved public domains only"| Internet(("Internet"))
+```
+
+---
+
+## Measured Benchmarks *(Proxmox KVM host, `2 vCPU`, `2.5 GiB` RAM)*
+
+| Operation | Measured |
+| --- | --- |
+| **Snapshot restore** (full `2.5 GiB` Chrome RAM + disk) | **`5.1 ms`** *(demand-paged)* |
+| **Cold boot** (Linux `6.1` + Chrome + noVNC + Playwright MCP) | **`~3.5 s`** |
+| **Playwright MCP navigate + a11y snapshot** (`example.com` / Wikipedia 1,529 links) | **`74 ms`** / **`803 ms`** |
+| **Single Rust binary size** (`emberbox` CLI + API + proxy + bridge + MCP) | **`5.1 MiB`** |
+
+---
+
+## How It Compares
+
+| Feature | **Emberbox** | Docker + Playwright | Managed Cloud (E2B / Browserbase) |
+| --- | --- | --- | --- |
+| **Kernel isolation** | Hardware KVM (Firecracker) | Shared host kernel | Varies / remote cloud |
+| **5 ms RAM+disk rollback** | Yes | No (cold restart) | Limited / paid |
+| **Residential home IP** | Yes (self-hosted) | Yes | Datacenter IP (bot flags) |
+| **Kernel-enforced per-session allowlist + Freeze-on-Ask** | Built-in (`nftables` + Rust proxy) | DIY | DIY |
+| **Host footprint** | 1 Rust binary (`5 MiB`) | Docker daemon + compose | External SaaS |
+
+---
+
+## 60-Second Quickstart
+
+**Prerequisites:** Any Linux `x86_64` host with `/dev/kvm` and `nftables`, `iproute2`, `e2fsprogs` (`setup.sh` installs them automatically on Debian/Ubuntu/Proxmox).
+
+```bash
+git clone https://github.com/NJannasch/emberbox && cd emberbox
+cargo build --release
+
+# 1-command host setup: installs prereqs, builds the `chrome` template,
+# generates /etc/emberbox.env with a random token, and runs `emberbox doctor`
+sudo EMBERBOX_GUEST_TZ=Europe/Berlin EMBERBOX_GUEST_LOCALE=de_DE.UTF-8 ./scripts/setup.sh
+
+# Start the control API + built-in Freeze-on-Ask proxy
+sudo systemctl enable --now emberbox-api.service
+
+# Spin up your first isolated Chrome microVM
+sudo emberbox create default --template chrome --url https://example.com
+sudo emberbox start default
+sudo emberbox snapshot default clean
+sudo emberbox restore default clean   # ~5 ms!
+```
+
+---
+
+## Plug Into Claude Code / Cursor / Codex (MCP)
+
+Add Emberbox's Control-Plane MCP to your MCP client config:
+
+```json
+{
+  "mcpServers": {
+    "emberbox": {
+      "command": "emberbox",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Or connect remotely via Streamable HTTP (`POST http://<host>:18085/mcp` with `Authorization: Bearer <token>`).
+
+---
+
+## Zero-Dependency Python SDK (Human or AI Triage)
+
+```bash
+pip install -e ./python
+```
 
 ```python
 from emberbox import EmberboxClient
@@ -18,49 +117,41 @@ from emberbox import EmberboxClient
 client = EmberboxClient("http://127.0.0.1:18085", token="...")
 
 with client.session("linkedin", allow=["*.linkedin.com", "*.licdn.com"], ask_mode=True) as box:
+    # Plug in a policy function or an LLM security-triage agent!
     box.on_domain_request(lambda req: "allow_once" if req.host.endswith(".licdn.com") else "deny")
+
     print("Watch / log in:", box.vnc_url)
     print("Playwright MCP:", box.mcp_url)
     box.snapshot("logged-in")  # ~5 ms restore next run
 ```
 
-## Quick Start (Rust Binary)
+See [python/examples/triage_agent.py](python/examples/triage_agent.py) for a complete runnable example.
+
+---
+
+## Pluggable VM Templates
+
+Templates live in `<EMBERBOX_DIR>/templates/<name>/` (`rootfs.ext4` + `template.json`):
 
 ```bash
-cargo build --release
-sudo cp target/release/emberbox /usr/local/bin/emberbox
-sudo cp deploy/fc-browser.env.example /etc/emberbox.env
-sudo chmod 600 /etc/emberbox.env
-
-# Build the Ubuntu 24.04 + Chrome + noVNC + Playwright MCP base rootfs
-sudo ./scripts/build-base-image.sh
-
-# Create, start, snapshot, and restore a session
-sudo emberbox create default --slot 0 --url https://example.com
-sudo emberbox start default
-sudo emberbox snapshot default clean
-sudo emberbox restore default clean
-sudo emberbox serve
+emberbox templates                                    # list installed templates
+emberbox create work --template chrome --url https://github.com
+emberbox diff work clean --path /home/browser/Downloads  # out-of-band download audit
+emberbox doctor                                       # 1-second host preflight check
 ```
 
-## HTTP / SSE / MCP Control API (`emberbox serve`)
+To create a custom template (e.g., `firefox`, `ubuntu-dev`, or a stripped headless image), copy [templates/chrome/](templates/chrome/) and adjust `template.json` + `build.sh`.
 
-Protected by `Authorization: Bearer $EMBERBOX_API_TOKEN`:
+---
 
-- `GET /health`
-- `POST /mcp` *(Control-Plane Streamable HTTP MCP — 11 tools for session lifecycle, snapshots, FS diff, and Freeze-on-Ask triage)*
-- `GET /sessions` / `POST /sessions`
-- `GET /sessions/{name}/inspect` / `GET /sessions/{name}/diff?snap=<snap>`
-- `POST /sessions/{name}/start|stop|thaw|snapshot|restore`
-- `GET /sessions/{name}/vnc-password` / `POST /sessions/{name}/vnc-password`
-- `GET /sessions/{name}/allowlist` / `PUT /sessions/{name}/allowlist`
-- `PUT /sessions/{name}/ask-mode`
-- `GET /sessions/{name}/requests` / `POST /sessions/{name}/requests/{id}`
-- `GET /sessions/{name}/events` *(SSE stream of live `domain_request` events)*
+## HTTP / SSE / MCP API (`emberbox serve`)
 
-### CLI Extras
+All routes require `Authorization: Bearer $EMBERBOX_API_TOKEN`:
 
-- `emberbox doctor` — 1-second preflight check (`/dev/kvm`, `nft`, `ip`, `debugfs`, Firecracker assets)
-- `emberbox diff <session> <snap> [--path /home/browser/Downloads]` — host-side out-of-band FS diff
-- `emberbox mcp` — stdio Control-Plane MCP server (for Claude Code, Cursor, Codex)
-- `emberbox serve --idle-freeze-min 15` — auto-snapshots (`auto-idle`) and stops idle microVMs to 0% CPU / 0 RAM, ready to `thaw` in ~5 ms
+- `GET /health` · `GET /templates` · `POST /mcp` *(11 Control-Plane MCP tools)*
+- `GET /sessions` · `POST /sessions` · `GET /sessions/{name}/inspect` · `GET /sessions/{name}/diff?snap=<snap>`
+- `POST /sessions/{name}/start` · `stop` · `thaw` · `snapshot` · `restore`
+- `GET/POST /sessions/{name}/vnc-password`
+- `GET/PUT /sessions/{name}/allowlist` · `PUT /sessions/{name}/ask-mode`
+- `GET /sessions/{name}/requests` · `POST /sessions/{name}/requests/{id}` · `GET /sessions/{name}/events` *(SSE)*
+- Auto-idle freeze: `emberbox serve --idle-freeze-min 15` snapshots (`auto-idle`) and stops idle microVMs automatically (`0%` CPU / `0` RAM), ready to `thaw` in ~5 ms.

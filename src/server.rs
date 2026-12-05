@@ -3,6 +3,7 @@ use crate::diff;
 use crate::mcp;
 use crate::proxy::SessionProxy;
 use crate::session;
+use crate::template;
 use anyhow::{Context, Result};
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -123,6 +124,8 @@ async fn list_sessions(
 struct CreateReq {
     name: String,
     #[serde(default)]
+    template: Option<String>,
+    #[serde(default)]
     start_url: Option<String>,
     #[serde(default)]
     mem_mib: Option<u32>,
@@ -138,6 +141,18 @@ struct CreateReq {
     ask_mode: Option<bool>,
 }
 
+async fn list_templates(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    check_auth(&headers, &st.token)?;
+    let cfg = st.cfg.clone();
+    let templates = tokio::task::spawn_blocking(move || template::list(&cfg))
+        .await
+        .map_err(bad_req)?;
+    Ok(Json(json!({ "templates": templates })))
+}
+
 async fn create_session(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -149,20 +164,23 @@ async fn create_session(
         return Err(bad_req("invalid session name (lowercase a-z, 0-9, -, _)"));
     }
     let cfg = st.cfg.clone();
-    let url = req
-        .start_url
+    let tmpl = req
+        .template
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "https://example.com".into());
-    let mem = req.mem_mib.unwrap_or(2560);
-    let vcpu = req.vcpu.unwrap_or(2);
+        .unwrap_or_else(|| "chrome".into());
+    let url = req.start_url.filter(|s| !s.trim().is_empty());
+    let mem = req.mem_mib;
+    let vcpu = req.vcpu;
     let auto_start = req.auto_start.unwrap_or(true);
     let slot = req.slot;
     let name_c = name.clone();
 
-    let meta = tokio::task::spawn_blocking(move || session::create(&cfg, &name_c, slot, vcpu, mem, &url))
-        .await
-        .map_err(bad_req)?
-        .map_err(bad_req)?;
+    let meta = tokio::task::spawn_blocking(move || {
+        session::create(&cfg, &name_c, &tmpl, slot, vcpu, mem, url.as_deref())
+    })
+    .await
+    .map_err(bad_req)?
+    .map_err(bad_req)?;
 
     let proxy = st.get_or_spawn_proxy(&meta);
     if let Some(al) = req.allowlist {
@@ -560,6 +578,7 @@ pub async fn serve(cfg: HostConfig, listen: &str, token: String, idle_freeze_min
     let app = Router::new()
         .route("/health", get(health))
         .route("/mcp", post(mcp_http))
+        .route("/templates", get(list_templates))
         .route("/sessions", get(list_sessions).post(create_session))
         .route("/sessions/{name}/inspect", get(inspect_session))
         .route("/sessions/{name}/diff", get(diff_session_api))

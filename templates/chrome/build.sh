@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
-# Reproducible Ubuntu 24.04 + real Google Chrome + Xvfb + noVNC + @playwright/mcp
-# base rootfs builder for fc-browser Firecracker microVMs.
+# Build the `chrome` Firecracker microVM template:
+# Ubuntu 24.04 + real google-chrome-stable + Xvfb + openbox + x11vnc/noVNC + @playwright/mcp
 set -euo pipefail
 
-BASE_DIR="${FC_BROWSER_DIR:-/opt/firecracker-browser}"
-IMAGE_SIZE="${FC_BASE_IMAGE_SIZE:-4G}"
-TZ_NAME="${FC_GUEST_TZ:-Europe/Berlin}"
-LOCALE_NAME="${FC_GUEST_LOCALE:-de_DE.UTF-8}"
+BASE_DIR="${EMBERBOX_DIR:-${FC_BROWSER_DIR:-/opt/firecracker-browser}}"
+TMPL_NAME="chrome"
+TMPL_DIR="${BASE_DIR}/templates/${TMPL_NAME}"
+IMAGE_SIZE="${EMBERBOX_IMAGE_SIZE:-4G}"
+TZ_NAME="${EMBERBOX_GUEST_TZ:-UTC}"
+LOCALE_NAME="${EMBERBOX_GUEST_LOCALE:-en_US.UTF-8}"
+CHROME_LANG="${LOCALE_NAME%%.*}"
+CHROME_LANG="${CHROME_LANG/_/-}"
 
-mkdir -p "$BASE_DIR/sessions" "$BASE_DIR/snapshots"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+mkdir -p "$BASE_DIR/sessions" "$TMPL_DIR"
 cd "$BASE_DIR"
 
 # 1. Fetch latest Firecracker binary + CI vmlinux if missing
@@ -38,11 +43,12 @@ TARBALL=$(curl -fsSL "$BASE_INDEX" | grep -oE 'ubuntu-base-24\.04(\.[0-9]+)?-bas
 [ -f "$TARBALL" ] || curl -fsSL "${BASE_INDEX}${TARBALL}" -o "$TARBALL"
 
 # 3. Create sparse ext4 rootfs and populate via chroot
-rm -f base-rootfs.ext4.tmp
-truncate -s "$IMAGE_SIZE" base-rootfs.ext4.tmp
-mkfs.ext4 -q -F base-rootfs.ext4.tmp
+OUT_IMG="${TMPL_DIR}/rootfs.ext4"
+rm -f "${OUT_IMG}.tmp"
+truncate -s "$IMAGE_SIZE" "${OUT_IMG}.tmp"
+mkfs.ext4 -q -F "${OUT_IMG}.tmp"
 
-MNT=$(mktemp -d /tmp/fc-browser-build.XXXXXX)
+MNT=$(mktemp -d /tmp/emberbox-build.XXXXXX)
 cleanup() {
   for d in dev/pts dev proc sys; do umount -lf "$MNT/$d" 2>/dev/null || true; done
   umount -lf "$MNT" 2>/dev/null || true
@@ -50,7 +56,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mount -o loop base-rootfs.ext4.tmp "$MNT"
+mount -o loop "${OUT_IMG}.tmp" "$MNT"
 tar -xzf "$TARBALL" -C "$MNT"
 cp /etc/resolv.conf "$MNT/etc/resolv.conf"
 mount --bind /dev "$MNT/dev"
@@ -71,7 +77,7 @@ apt-get install -y -qq --no-install-recommends \
 
 ln -fs "/usr/share/zoneinfo/${TZ_NAME}" /etc/localtime
 dpkg-reconfigure -f noninteractive tzdata >/dev/null 2>&1
-sed -i 's/# en_US.UTF-8/en_US.UTF-8/; s/# de_DE.UTF-8/de_DE.UTF-8/' /etc/locale.gen
+sed -i "s/# en_US.UTF-8/en_US.UTF-8/; s/# ${LOCALE_NAME}/${LOCALE_NAME}/" /etc/locale.gen
 locale-gen >/dev/null 2>&1
 
 install -d -m 0755 /etc/apt/keyrings
@@ -95,12 +101,14 @@ apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/*
 CHROOT
 
-cat > "$MNT/sbin/fc-init" <<'INIT'
+# Parameterized /sbin/fc-init (inherits build-time TZ/LOCALE, overridable via kernel cmdline)
+cat > "$MNT/sbin/fc-init" <<INIT
 #!/bin/bash
 set -u
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export TZ=Europe/Berlin
-export LANG=de_DE.UTF-8
+export TZ="${TZ_NAME}"
+export LANG="${LOCALE_NAME}"
+CHROME_LANG="${CHROME_LANG}"
 
 mount -t proc proc /proc 2>/dev/null || true
 mount -t sysfs sysfs /sys 2>/dev/null || true
@@ -112,35 +120,37 @@ chmod 1777 /tmp /dev/shm
 
 FC_IP="172.16.10.2/30"
 FC_GW="172.16.10.1"
-FC_PROXY="http://127.0.0.1:8899"
+FC_PROXY="http://172.16.10.1:8899"
 FC_SESSION="default"
 FC_STARTURL="https://example.com"
 
-for tok in $(cat /proc/cmdline); do
-  case "$tok" in
-    fc.ip=*)       FC_IP="${tok#fc.ip=}" ;;
-    fc.gw=*)       FC_GW="${tok#fc.gw=}" ;;
-    fc.proxy=*)    FC_PROXY="${tok#fc.proxy=}" ;;
-    fc.session=*)  FC_SESSION="${tok#fc.session=}" ;;
-    fc.starturl=*) FC_STARTURL="${tok#fc.starturl=}" ;;
+for tok in \$(cat /proc/cmdline); do
+  case "\$tok" in
+    fc.ip=*)       FC_IP="\${tok#fc.ip=}" ;;
+    fc.gw=*)       FC_GW="\${tok#fc.gw=}" ;;
+    fc.proxy=*)    FC_PROXY="\${tok#fc.proxy=}" ;;
+    fc.session=*)  FC_SESSION="\${tok#fc.session=}" ;;
+    fc.starturl=*) FC_STARTURL="\${tok#fc.starturl=}" ;;
+    fc.tz=*)       export TZ="\${tok#fc.tz=}" ;;
+    fc.lang=*)     export LANG="\${tok#fc.lang=}" ;;
   esac
 done
 
-hostname "fc-${FC_SESSION}"
-echo "127.0.0.1 localhost fc-${FC_SESSION}" > /etc/hosts
+hostname "fc-\${FC_SESSION}"
+echo "127.0.0.1 localhost fc-\${FC_SESSION}" > /etc/hosts
 
 ip link set lo up
 if ip link show eth0 >/dev/null 2>&1; then
   ip addr flush dev eth0 || true
-  ip addr add "$FC_IP" dev eth0
+  ip addr add "\$FC_IP" dev eth0
   ip link set eth0 up
-  ip route replace default via "$FC_GW"
+  ip route replace default via "\$FC_GW"
 fi
 
 if [ ! -f /home/browser/.vnc/passwd ]; then
-  PW=$(openssl rand -hex 8)
-  x11vnc -storepasswd "$PW" /home/browser/.vnc/passwd >/dev/null 2>&1
-  printf '%s\n' "$PW" > /home/browser/.vnc/vnc-password.txt
+  PW=\$(openssl rand -hex 8)
+  x11vnc -storepasswd "\$PW" /home/browser/.vnc/passwd >/dev/null 2>&1
+  printf '%s\n' "\$PW" > /home/browser/.vnc/vnc-password.txt
   chown -R browser:browser /home/browser/.vnc
   chmod 600 /home/browser/.vnc/passwd /home/browser/.vnc/vnc-password.txt
   unset PW
@@ -152,8 +162,8 @@ su -s /bin/bash browser -c "DISPLAY=:99 openbox >/tmp/openbox.log 2>&1 &"
 su -s /bin/bash browser -c "x11vnc -display :99 -rfbauth /home/browser/.vnc/passwd -listen 127.0.0.1 -rfbport 5900 -forever -shared -noxdamage >/tmp/x11vnc.log 2>&1 &"
 su -s /bin/bash browser -c "/usr/bin/websockify --web=/usr/share/novnc 0.0.0.0:6080 127.0.0.1:5900 >/tmp/novnc.log 2>&1 &"
 
-su -s /bin/bash browser -c "DISPLAY=:99 TZ=Europe/Berlin LANG=de_DE.UTF-8 /usr/bin/google-chrome-stable \
-  --proxy-server=${FC_PROXY} \
+su -s /bin/bash browser -c "DISPLAY=:99 TZ=\${TZ} LANG=\${LANG} /usr/bin/google-chrome-stable \
+  --proxy-server=\${FC_PROXY} \
   --proxy-bypass-list='<-loopback>' \
   --remote-debugging-address=127.0.0.1 \
   --remote-debugging-port=9222 \
@@ -161,13 +171,13 @@ su -s /bin/bash browser -c "DISPLAY=:99 TZ=Europe/Berlin LANG=de_DE.UTF-8 /usr/b
   --no-first-run \
   --no-default-browser-check \
   --disable-blink-features=AutomationControlled \
-  --lang=de-DE \
+  --lang=\${CHROME_LANG} \
   --window-size=1440,900 \
   --window-position=0,0 \
   --start-maximized \
-  '${FC_STARTURL}' >/tmp/chrome.log 2>&1 &"
+  '\${FC_STARTURL}' >/tmp/chrome.log 2>&1 &"
 
-for _ in $(seq 1 40); do
+for _ in \$(seq 1 40); do
   curl -fsS http://127.0.0.1:9222/json/version >/dev/null 2>&1 && break
   sleep 0.25
 done
@@ -180,17 +190,18 @@ su -s /bin/bash browser -c "cd /opt/playwright-mcp && ./node_modules/.bin/playwr
   --shared-browser-context \
   --redact-url-params access_token,code,token,key,secret >/tmp/mcp.log 2>&1 &"
 
-for _ in $(seq 1 30); do
+for _ in \$(seq 1 30); do
   curl -sS -o /dev/null http://127.0.0.1:8931/mcp 2>/dev/null && break
   sleep 0.2
 done
 
-echo "FC_BROWSER_READY session=${FC_SESSION} ip=${FC_IP} proxy=${FC_PROXY}"
+echo "FC_BROWSER_READY session=\${FC_SESSION} ip=\${FC_IP} proxy=\${FC_PROXY}"
 exec /bin/bash
 INIT
 chmod +x "$MNT/sbin/fc-init"
 
 cleanup
 trap - EXIT
-mv base-rootfs.ext4.tmp base-rootfs.ext4
-echo "Built ${BASE_DIR}/base-rootfs.ext4 successfully."
+mv "${OUT_IMG}.tmp" "$OUT_IMG"
+cp -f "${SCRIPT_DIR}/template.json" "${TMPL_DIR}/template.json"
+echo "Built Emberbox template '${TMPL_NAME}' at ${OUT_IMG} (TZ=${TZ_NAME}, LANG=${LOCALE_NAME})."
