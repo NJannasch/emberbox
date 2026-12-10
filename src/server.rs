@@ -1,7 +1,7 @@
 use crate::config::{validate_name, HostConfig};
 use crate::diff;
 use crate::mcp;
-use crate::proxy::SessionProxy;
+use crate::proxy::{ProxyMode, SessionProxy};
 use crate::session;
 use crate::template;
 use anyhow::{Context, Result};
@@ -139,6 +139,8 @@ struct CreateReq {
     allowlist: Option<String>,
     #[serde(default)]
     ask_mode: Option<bool>,
+    #[serde(default)]
+    proxy_mode: Option<String>,
 }
 
 async fn list_templates(
@@ -186,7 +188,10 @@ async fn create_session(
     if let Some(al) = req.allowlist {
         proxy.write_allowlist(&al).map_err(bad_req)?;
     }
-    if let Some(ask) = req.ask_mode {
+    if let Some(mode_str) = req.proxy_mode {
+        let mode = ProxyMode::parse(&mode_str).map_err(bad_req)?;
+        proxy.set_mode(mode);
+    } else if let Some(ask) = req.ask_mode {
         proxy.set_ask_mode(ask);
     }
 
@@ -376,9 +381,11 @@ async fn list_requests(
     let p = st.proxy_for_name(&name).map_err(bad_req)?;
     Ok(Json(json!({
         "session": name,
+        "proxy_mode": p.mode().as_str(),
         "ask_mode": p.ask_mode(),
         "pending": p.pending_requests(),
         "recent_blocked": p.recent_blocked(),
+        "recent_audited": p.recent_audited(),
     })))
 }
 
@@ -410,7 +417,10 @@ async fn resolve_request(
 
 #[derive(Deserialize)]
 struct AskModeReq {
-    ask_mode: bool,
+    #[serde(default)]
+    ask_mode: Option<bool>,
+    #[serde(default)]
+    proxy_mode: Option<String>,
 }
 
 async fn set_ask_mode(
@@ -421,8 +431,43 @@ async fn set_ask_mode(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     check_auth(&headers, &st.token)?;
     let p = st.proxy_for_name(&name).map_err(bad_req)?;
-    p.set_ask_mode(req.ask_mode);
-    Ok(Json(json!({ "status": "updated", "session": name, "ask_mode": p.ask_mode() })))
+    if let Some(mode_str) = req.proxy_mode {
+        let mode = ProxyMode::parse(&mode_str).map_err(bad_req)?;
+        p.set_mode(mode);
+    } else if let Some(ask) = req.ask_mode {
+        p.set_ask_mode(ask);
+    } else {
+        return Err(bad_req("provide either proxy_mode (enforce|ask|audit) or ask_mode (bool)"));
+    }
+    Ok(Json(json!({
+        "status": "updated",
+        "session": name,
+        "proxy_mode": p.mode().as_str(),
+        "ask_mode": p.ask_mode(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct ProxyModeReq {
+    proxy_mode: String,
+}
+
+async fn set_proxy_mode(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(name): AxumPath<String>,
+    Json(req): Json<ProxyModeReq>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    check_auth(&headers, &st.token)?;
+    let p = st.proxy_for_name(&name).map_err(bad_req)?;
+    let mode = ProxyMode::parse(&req.proxy_mode).map_err(bad_req)?;
+    p.set_mode(mode);
+    Ok(Json(json!({
+        "status": "updated",
+        "session": name,
+        "proxy_mode": p.mode().as_str(),
+        "ask_mode": p.ask_mode(),
+    })))
 }
 
 async fn stream_events(
@@ -592,6 +637,7 @@ pub async fn serve(cfg: HostConfig, listen: &str, token: String, idle_freeze_min
         .route("/sessions/{name}/requests", get(list_requests))
         .route("/sessions/{name}/requests/{id}", post(resolve_request))
         .route("/sessions/{name}/ask-mode", put(set_ask_mode))
+        .route("/sessions/{name}/proxy-mode", put(set_proxy_mode))
         .route("/sessions/{name}/events", get(stream_events))
         .with_state(state);
 

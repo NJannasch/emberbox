@@ -253,9 +253,11 @@ where
                 .ok_or_else(|| anyhow::anyhow!("no active proxy for session {name:?}"))?;
             Ok(serde_json::to_string_pretty(&json!({
                 "session": name,
+                "proxy_mode": p.mode().as_str(),
                 "ask_mode": p.ask_mode(),
                 "pending": p.pending_requests(),
                 "recent_blocked": p.recent_blocked(),
+                "recent_audited": p.recent_audited(),
             }))?)
         }
         "emberbox_resolve_domain_request" => {

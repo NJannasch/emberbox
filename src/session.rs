@@ -399,7 +399,7 @@ pub fn start(cfg: &HostConfig, name: &str) -> Result<String> {
         meta.novnc_port,
         cfg.host_lan_ip,
         meta.mcp_port,
-        cfg.proxy_host_ip,
+        proxy_host,
         meta.proxy_port
     ))
 }
