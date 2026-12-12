@@ -3,7 +3,7 @@
 [![CI](https://github.com/NJannasch/emberbox/actions/workflows/ci.yml/badge.svg)](https://github.com/NJannasch/emberbox/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/NJannasch/emberbox?color=orange)](https://github.com/NJannasch/emberbox/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](LICENSE-MIT)
-[![Binary](https://img.shields.io/badge/binary-5.1%20MiB%20Rust-f97316)](https://github.com/NJannasch/emberbox/releases/latest)
+[![Binary](https://img.shields.io/badge/binary-6.9%20MiB%20Rust-f97316)](https://github.com/NJannasch/emberbox/releases/latest)
 [![Blog](https://img.shields.io/badge/deep%20dive-njannasch.dev-10b981)](https://njannasch.dev/blog/emberbox-5ms-firecracker-chrome-microvms/)
 
 > **Hardware-isolated Chrome microVMs for AI agents — with 5 ms frozen snapshots, live noVNC co-piloting, and Freeze-on-Ask domain approvals.**
@@ -35,7 +35,7 @@ AI browser agents usually force an ugly choice: run Chrome on your own desktop (
 
 ## Architecture
 
-![Emberbox Architecture](docs/architecture.png)
+![Emberbox Architecture](docs/architecture.drawio.png)
 
 ---
 
