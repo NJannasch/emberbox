@@ -1,0 +1,1169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Emberbox · Firecracker Chrome MicroVMs</title>
+<script>
+(function(){
+  const saved = localStorage.getItem("emberbox_theme");
+  const pref = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", saved || pref);
+})();
+</script>
+<style>
+  :root, [data-theme="dark"] {
+    --bg: #090c12;
+    --bg-glow: rgba(249,115,22,0.11);
+    --surface: #111622;
+    --surface-2: #171e2e;
+    --surface-hover: #1e273b;
+    --input: #0b0f18;
+    --border: rgba(148,163,184,0.14);
+    --border-hi: rgba(148,163,184,0.26);
+    --text: #eef2f8;
+    --muted: #8b9bb4;
+    --accent: #f97316;
+    --accent-hover: #fb923c;
+    --accent-fg: #0b0e14;
+    --accent-soft: rgba(249,115,22,0.14);
+    --green: #10b981;
+    --green-fg: #6ee7b7;
+    --green-soft: rgba(16,185,129,0.14);
+    --green-border: rgba(16,185,129,0.38);
+    --blue: #38bdf8;
+    --blue-fg: #7dd3fc;
+    --blue-soft: rgba(56,189,248,0.13);
+    --blue-border: rgba(56,189,248,0.34);
+    --amber: #f59e0b;
+    --amber-fg: #fde68a;
+    --amber-soft: rgba(245,158,11,0.14);
+    --amber-border: rgba(245,158,11,0.42);
+    --red: #ef4444;
+    --red-fg: #fca5a5;
+    --red-soft: rgba(239,68,68,0.13);
+    --red-border: rgba(239,68,68,0.36);
+    --shadow: 0 1px 2px rgba(0,0,0,0.35), 0 10px 28px rgba(0,0,0,0.28);
+    --shadow-lg: 0 24px 64px rgba(0,0,0,0.65);
+    --overlay: rgba(5,7,12,0.74);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, system-ui, sans-serif;
+  }
+  [data-theme="light"] {
+    --bg: #f5f7fb;
+    --bg-glow: rgba(249,115,22,0.09);
+    --surface: #ffffff;
+    --surface-2: #f8fafc;
+    --surface-hover: #f1f5f9;
+    --input: #f8fafc;
+    --border: rgba(15,23,42,0.09);
+    --border-hi: rgba(15,23,42,0.18);
+    --text: #0f172a;
+    --muted: #64748b;
+    --accent: #ea580c;
+    --accent-hover: #c2410c;
+    --accent-fg: #ffffff;
+    --accent-soft: rgba(234,88,12,0.10);
+    --green: #059669;
+    --green-fg: #047857;
+    --green-soft: rgba(16,185,129,0.11);
+    --green-border: rgba(5,150,105,0.28);
+    --blue: #0284c7;
+    --blue-fg: #0369a1;
+    --blue-soft: rgba(2,132,199,0.10);
+    --blue-border: rgba(2,132,199,0.28);
+    --amber: #d97706;
+    --amber-fg: #b45309;
+    --amber-soft: rgba(245,158,11,0.12);
+    --amber-border: rgba(217,119,6,0.32);
+    --red: #dc2626;
+    --red-fg: #b91c1c;
+    --red-soft: rgba(220,38,38,0.09);
+    --red-border: rgba(220,38,38,0.28);
+    --shadow: 0 1px 3px rgba(15,23,42,0.05), 0 8px 24px rgba(15,23,42,0.04);
+    --shadow-lg: 0 24px 64px rgba(15,23,42,0.18);
+    --overlay: rgba(15,23,42,0.42);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(1000px 460px at 10% -8%, var(--bg-glow), transparent 62%), var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+    min-height: 100vh;
+    transition: background .2s ease, color .2s ease;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--blue-fg); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code, .mono { font-family: var(--mono); font-size: 12px; }
+  .icon { width: 14px; height: 14px; flex: 0 0 auto; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 24px 20px 40px; }
+
+  /* Header */
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 14px; padding-bottom: 20px; border-bottom: 1px solid var(--border); margin-bottom: 22px;
+  }
+  .brand { display: flex; align-items: center; gap: 13px; }
+  .logo {
+    width: 40px; height: 40px; border-radius: 12px;
+    background: linear-gradient(135deg, #f97316, #dc2626);
+    display: grid; place-items: center; color: #fff;
+    box-shadow: 0 6px 20px rgba(249,115,22,0.32);
+  }
+  .logo svg { width: 21px; height: 21px; fill: currentColor; stroke: none; }
+  .brand h1 { margin: 0; font-size: 20px; font-weight: 750; letter-spacing: -0.025em; display: flex; align-items: center; gap: 8px; }
+  .brand .sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+  /* Stats strip */
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 14px; margin-bottom: 22px;
+  }
+  .stat {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+    padding: 15px 18px; box-shadow: var(--shadow);
+  }
+  .stat .label { color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .val { font-size: 24px; font-weight: 750; margin-top: 5px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .stat .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+
+  /* Buttons */
+  button, .btn {
+    appearance: none; border: 1px solid var(--border-hi); background: var(--surface-2);
+    color: var(--text); border-radius: 9px; padding: 7px 13px; font-size: 12.5px;
+    font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+    transition: background .14s, border-color .14s, box-shadow .14s, transform .06s;
+    white-space: nowrap;
+  }
+  button:hover, .btn:hover { background: var(--surface-hover); text-decoration: none; }
+  button:active, .btn:active { transform: translateY(1px); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-primary {
+    background: var(--accent); border-color: var(--accent); color: var(--accent-fg);
+    box-shadow: 0 2px 10px rgba(249,115,22,0.28);
+  }
+  .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn-green { background: var(--green-soft); border-color: var(--green-border); color: var(--green-fg); }
+  .btn-blue { background: var(--blue-soft); border-color: var(--blue-border); color: var(--blue-fg); }
+  .btn-red { background: var(--red-soft); border-color: var(--red-border); color: var(--red-fg); }
+  .btn-ghost { background: transparent; border-color: var(--border); color: var(--muted); }
+  .btn-ghost:hover { color: var(--text); background: var(--surface-hover); }
+  .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+  .btn-xs { padding: 3px 8px; font-size: 11px; border-radius: 6px; }
+
+  /* Badges */
+  .badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 650;
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--muted);
+    letter-spacing: 0.02em;
+  }
+  .badge-run { background: var(--green-soft); border-color: var(--green-border); color: var(--green-fg); }
+  .badge-frozen { background: var(--blue-soft); border-color: var(--blue-border); color: var(--blue-fg); }
+  .badge-warn { background: var(--amber-soft); border-color: var(--amber-border); color: var(--amber-fg); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .dot-pulse { animation: pulse 1.8s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+  /* Session cards */
+  .grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+    gap: 16px; margin-bottom: 22px;
+  }
+  .routes-panel {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+    padding: 18px 20px; margin-bottom: 22px; box-shadow: var(--shadow);
+  }
+  .routes-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 12px; margin-bottom: 12px;
+  }
+  .route-form {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px;
+  }
+  .route-form input { flex: 1 1 220px; width: auto; }
+  .route-form select { flex: 0 1 170px; width: auto; }
+  .route-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .route-chip {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 5px 8px 5px 11px; border-radius: 9px;
+    background: var(--surface-2); border: 1px solid var(--border);
+    font-family: var(--mono); font-size: 12px;
+  }
+  .route-arrow { color: var(--muted); }
+  .route-target { color: var(--accent); font-weight: 700; }
+  @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+    padding: 18px; display: flex; flex-direction: column; gap: 13px;
+    box-shadow: var(--shadow); cursor: pointer;
+    transition: border-color .15s, box-shadow .15s, transform .12s;
+  }
+  .card:hover { border-color: var(--border-hi); }
+  .card.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px rgba(249,115,22,0.35), var(--shadow);
+  }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .card-title { display: flex; align-items: center; gap: 9px; font-weight: 750; font-size: 16px; letter-spacing: -0.01em; }
+  .meta-row {
+    display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 12px;
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+  }
+  .actions { display: flex; flex-wrap: wrap; gap: 7px; }
+  .snaps {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    padding-top: 11px; border-top: 1px solid var(--border);
+  }
+  .snap-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 7px;
+    padding: 3px 5px 3px 9px; font-family: var(--mono); font-size: 11.5px; color: var(--text);
+  }
+  .snap-chip button { padding: 2px 6px; font-size: 10.5px; border-radius: 5px; border-color: var(--border); }
+
+  /* Detail Panel */
+  .detail {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+    padding: 20px; box-shadow: var(--shadow);
+  }
+  .detail-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 14px; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 18px;
+  }
+  .endpoints { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+  .pill-link {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 7px; font-family: var(--mono); font-size: 11.5px;
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--muted);
+    cursor: pointer; transition: color .14s, border-color .14s;
+  }
+  .pill-link:hover { color: var(--text); border-color: var(--border-hi); text-decoration: none; }
+  .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 860px) { .detail-grid { grid-template-columns: 1fr; } }
+  .section-title {
+    font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--muted); margin: 0 0 8px 0; display: flex; align-items: center; justify-content: space-between;
+  }
+  .mode-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+  @media (max-width: 860px) { .mode-wrap { align-items: flex-start; } }
+  .mode-hint { font-size: 11.5px; color: var(--muted); }
+  .seg {
+    display: inline-flex; background: var(--input); border: 1px solid var(--border);
+    border-radius: 10px; padding: 3px; gap: 3px;
+  }
+  .seg button { border: none; background: transparent; padding: 5px 12px; font-size: 12px; color: var(--muted); border-radius: 7px; }
+  .seg button:hover { color: var(--text); background: var(--surface-hover); }
+  .seg button.active { background: var(--accent); color: var(--accent-fg); box-shadow: 0 1px 6px rgba(249,115,22,0.28); }
+
+  textarea, input, select {
+    width: 100%; background: var(--input); color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px 12px; font-family: var(--mono); font-size: 12.5px;
+    transition: border-color .14s;
+  }
+  textarea:focus, input:focus, select:focus { outline: none; border-color: var(--accent); }
+  textarea { min-height: 152px; resize: vertical; line-height: 1.55; }
+  .list-box {
+    background: var(--input); border: 1px solid var(--border); border-radius: 10px;
+    max-height: 220px; overflow-y: auto;
+  }
+  .list-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 11px; border-bottom: 1px solid var(--border); font-size: 12px;
+  }
+  .list-item:last-child { border-bottom: none; }
+  .audit-wrap { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--border); }
+  .audit-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .audit-list {
+    background: var(--input); border: 1px solid var(--border); border-radius: 10px;
+    max-height: 280px; overflow-y: auto;
+  }
+  .audit-row {
+    display: grid; grid-template-columns: 74px 60px 108px 1fr;
+    align-items: center; gap: 8px; padding: 7px 11px;
+    border-bottom: 1px solid var(--border); font-size: 12px;
+  }
+  @media (max-width: 720px) { .audit-row { grid-template-columns: 64px 96px 1fr; } .audit-src { display: none; } }
+  .audit-row:last-child { border-bottom: none; }
+  .audit-ts { color: var(--muted); font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .audit-src {
+    font-family: var(--mono); font-size: 10.5px; text-transform: uppercase;
+    color: var(--muted); text-align: center; padding: 1px 5px; border-radius: 5px;
+    background: var(--surface-2); border: 1px solid var(--border);
+  }
+  .act-badge {
+    display: inline-block; text-align: center; font-family: var(--mono);
+    font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+  }
+  .act-nav { background: var(--blue-soft); border-color: var(--blue-border); color: var(--blue-fg); }
+  .act-route { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .act-input { background: var(--amber-soft); border-color: var(--amber-border); color: var(--amber-fg); }
+  .act-ok { background: var(--green-soft); border-color: var(--green-border); color: var(--green-fg); }
+  .audit-detail { font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .empty { color: var(--muted); font-size: 12.5px; padding: 18px 12px; text-align: center; }
+
+  .pending-box {
+    background: var(--amber-soft); border: 1px solid var(--amber-border);
+    border-radius: 12px; padding: 14px; margin-bottom: 16px;
+  }
+
+  /* Modal & Auth overlay */
+  .overlay {
+    position: fixed; inset: 0; background: var(--overlay); backdrop-filter: blur(6px);
+    display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50;
+  }
+  .overlay.open { display: flex; }
+  .modal {
+    background: var(--surface); border: 1px solid var(--border-hi); border-radius: 16px;
+    width: 100%; max-width: 460px; padding: 22px; box-shadow: var(--shadow-lg);
+  }
+  .modal h2 { margin: 0 0 6px 0; font-size: 17px; font-weight: 750; }
+  .modal p { margin: 0 0 16px 0; color: var(--muted); font-size: 13px; }
+  .field { margin-bottom: 13px; }
+  .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+  /* Toast */
+  #toast {
+    position: fixed; bottom: 20px; right: 20px; max-width: 460px;
+    background: var(--surface); border: 1px solid var(--border-hi); color: var(--text);
+    padding: 10px 15px; border-radius: 10px; font-size: 12.5px; font-family: var(--mono);
+    box-shadow: var(--shadow-lg); opacity: 0; pointer-events: none;
+    transform: translateY(10px); transition: opacity .18s, transform .18s; z-index: 90;
+  }
+  #toast.show { opacity: 1; transform: translateY(0); }
+  #toast.err { border-color: var(--red-border); color: var(--red-fg); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12.7 2.2c.2 2.4-.9 4.3-2.4 5.8C8.6 9.7 7.5 11.4 7.5 13.7a4.5 4.5 0 0 0 9 0c0-1.6-.6-3-1.6-4.1-.2 1.2-.9 2-1.8 2.4.7-1.7.8-4-.4-9.8ZM12 22a7 7 0 0 1-7-7c0-3.2 1.8-5.6 3.7-7.5 1.1-1.1 2-2.4 2.1-4.5 3.6 1.8 5.2 4.9 4.9 7.8.8-.6 1.3-1.4 1.6-2.4A7 7 0 0 1 19 15a7 7 0 0 1-7 7Z"/></svg>
+      </div>
+      <div>
+        <h1>Emberbox <span class="badge" id="ver-badge">v—</span></h1>
+        <div class="sub" id="health-sub">Firecracker Chrome MicroVMs · Connecting…</div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button class="btn-primary" onclick="openCreateModal()">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        New MicroVM
+      </button>
+      <button onclick="refreshAll()" title="Refresh">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        Refresh
+      </button>
+      <button id="theme-btn" onclick="toggleTheme()" title="Switch Dark / Light mode"></button>
+      <button class="btn-ghost" onclick="openAuthModal()" title="API Token">
+        <svg class="icon" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6M15.5 7.5 19 11"/></svg>
+        Token
+      </button>
+    </div>
+  </header>
+
+  <div class="stats">
+    <div class="stat">
+      <div class="label">Active MicroVMs</div>
+      <div class="val" id="stat-running" style="color:var(--green)">0</div>
+      <div class="sub" id="stat-total">0 total sessions</div>
+    </div>
+    <div class="stat">
+      <div class="label">Frozen / Stopped</div>
+      <div class="val" id="stat-frozen" style="color:var(--blue)">0</div>
+      <div class="sub">0 MiB RAM · ~5 ms thaw</div>
+    </div>
+    <div class="stat">
+      <div class="label">Total Host RSS</div>
+      <div class="val" id="stat-rss">0.0 MiB</div>
+      <div class="sub" id="stat-idle">Auto-idle: —</div>
+    </div>
+    <div class="stat">
+      <div class="label">Pending Approvals</div>
+      <div class="val" id="stat-pending" style="color:var(--amber)">0</div>
+      <div class="sub">Freeze-on-Ask queue</div>
+    </div>
+  </div>
+
+  <div class="grid" id="sessions-grid">
+    <div class="empty">Waiting for authentication…</div>
+  </div>
+
+  <div class="routes-panel" id="routes-panel" style="display:none">
+    <div class="routes-head">
+      <div>
+        <div style="font-weight:750;font-size:15px;letter-spacing:-0.01em">Domain Auto-Routing <span class="badge" style="margin-left:6px">Multi-Account Containers</span></div>
+        <div style="color:var(--muted);font-size:12px;margin-top:2px">When using <code>emberbox cdp-mcp --auto-route</code>, matching domains automatically thaw and open in their dedicated microVM.</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <span style="font-size:12px;font-weight:600;color:var(--muted)">Default VM</span>
+        <select id="route-default" onchange="saveDefaultRoute()" style="width:auto;padding:5px 10px;font-size:12px"></select>
+      </div>
+    </div>
+    <div class="route-chips" id="route-chips"></div>
+    <div class="route-form">
+      <input id="route-pattern" placeholder="Domain pattern (e.g. *.linkedin.com)" onkeydown="if(event.key==='Enter')addRouteRule()">
+      <select id="route-target"></select>
+      <button class="btn-primary btn-sm" onclick="addRouteRule()">+ Add Route</button>
+    </div>
+  </div>
+
+  <div class="detail" id="detail-panel" style="display:none">
+    <div class="detail-head">
+      <div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <strong style="font-size:17px;letter-spacing:-0.015em" id="det-name">—</strong>
+          <span class="badge" id="det-state">—</span>
+          <button class="btn-xs" onclick="copyMcpSnippet()">
+            <svg class="icon" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            Copy Agent Setup
+          </button>
+        </div>
+        <div class="endpoints" id="det-endpoints"></div>
+      </div>
+      <div class="mode-wrap">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span style="font-size:12px;font-weight:600;color:var(--muted)">Egress Policy</span>
+          <div class="seg" id="mode-seg">
+            <button data-mode="enforce" onclick="setMode('enforce')">Enforce</button>
+            <button data-mode="ask" onclick="setMode('ask')">Freeze-on-Ask</button>
+            <button data-mode="audit" onclick="setMode('audit')">Audit</button>
+          </div>
+        </div>
+        <div class="mode-hint" id="mode-hint"></div>
+      </div>
+    </div>
+
+    <div id="det-pending-wrap" style="display:none" class="pending-box">
+      <div class="section-title" style="color:var(--amber-fg)">
+        <span>Frozen Domain Requests Waiting for Approval</span>
+      </div>
+      <div id="det-pending-list"></div>
+    </div>
+
+    <div class="detail-grid">
+      <div>
+        <div class="section-title">
+          <span>Domain Allowlist</span>
+          <button class="btn-xs btn-primary" onclick="saveAllowlist()">Save Changes</button>
+        </div>
+        <textarea id="det-allowlist" spellcheck="false" placeholder="example.com&#10;*.github.com"></textarea>
+
+        <div class="section-title" style="margin-top:18px">
+          <span>Out-of-Band Downloads Diff</span>
+          <div style="display:flex;gap:6px;align-items:center">
+            <select id="det-diff-snap" style="width:auto;padding:3px 9px;font-size:11.5px;border-radius:7px"></select>
+            <button class="btn-xs" onclick="runDiff()">Run Diff</button>
+          </div>
+        </div>
+        <div class="list-box" id="det-diff-out"><div class="empty">Compare /home/browser/Downloads against a snapshot without entering the VM.</div></div>
+      </div>
+
+      <div>
+        <div class="section-title">
+          <span>Recent Blocked Domains</span>
+          <span class="mono" id="det-blocked-count">0</span>
+        </div>
+        <div class="list-box" id="det-blocked-list"><div class="empty">None blocked</div></div>
+
+        <div class="section-title" style="margin-top:18px">
+          <span>Recent Audited Public Domains</span>
+          <span class="mono" id="det-audited-count">0</span>
+        </div>
+        <div class="list-box" id="det-audited-list"><div class="empty">No audited domains yet</div></div>
+      </div>
+    </div>
+
+    <div class="audit-wrap">
+      <div class="section-title" style="margin-bottom:10px">
+        <span>Live MCP &amp; CDP Action Audit Trail <span class="mono" id="det-audit-count" style="margin-left:6px">0</span></span>
+        <div class="audit-bar">
+          <select id="audit-src-filter" onchange="renderAudit()" style="width:auto;padding:3px 8px;font-size:11.5px;border-radius:7px">
+            <option value="all">All sources</option>
+            <option value="mcp">MCP only</option>
+            <option value="cdp">CDP only</option>
+            <option value="control">Control only</option>
+          </select>
+          <input id="audit-search" oninput="renderAudit()" placeholder="Filter actions/URLs…" style="width:170px;padding:4px 9px;font-size:11.5px;border-radius:7px">
+          <button class="btn-xs btn-ghost" onclick="clearAuditLog()">Clear</button>
+        </div>
+      </div>
+      <div class="audit-list" id="det-audit-list"><div class="empty">No MCP or CDP actions recorded for this session yet.</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- Token Auth Modal -->
+<div class="overlay" id="auth-modal">
+  <div class="modal">
+    <h2>Connect to Emberbox</h2>
+    <p>Enter your <code>EMBERBOX_API_TOKEN</code> (stored only in this browser's local storage).</p>
+    <div class="field">
+      <label>Bearer API Token</label>
+      <input type="password" id="token-input" placeholder="Paste token from /etc/emberbox.env" onkeydown="if(event.key==='Enter')saveToken()">
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px">
+      <button onclick="clearToken()" class="btn-red">Clear</button>
+      <button class="btn-primary" onclick="saveToken()">Connect</button>
+    </div>
+  </div>
+</div>
+
+<!-- Create Session Modal -->
+<div class="overlay" id="create-modal">
+  <div class="modal">
+    <h2>New Firecracker MicroVM</h2>
+    <p>Spins up a hardware-isolated Chrome microVM on its own <code>/30</code> TAP and proxy.</p>
+    <div class="field">
+      <label>Session Name (lowercase a-z, 0-9, -, _)</label>
+      <input id="c-name" placeholder="e.g. research or linkedin">
+    </div>
+    <div class="row2">
+      <div class="field">
+        <label>Template</label>
+        <select id="c-template"><option value="chrome">chrome</option></select>
+      </div>
+      <div class="field">
+        <label>Egress Policy</label>
+        <select id="c-mode">
+          <option value="ask">Freeze-on-Ask</option>
+          <option value="enforce">Enforce (Allowlist)</option>
+          <option value="audit">Audit (Public OK)</option>
+        </select>
+      </div>
+    </div>
+    <div class="field">
+      <label>Start URL</label>
+      <input id="c-url" value="https://example.com">
+    </div>
+    <div class="row2">
+      <div class="field">
+        <label>vCPUs</label>
+        <input id="c-vcpu" type="number" value="2" min="1" max="8">
+      </div>
+      <div class="field">
+        <label>RAM (MiB)</label>
+        <input id="c-mem" type="number" value="2560" min="1024" max="16384" step="256">
+      </div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+      <button onclick="closeCreateModal()">Cancel</button>
+      <button class="btn-primary" id="c-submit" onclick="createSession()">Create &amp; Boot</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const TOKEN_KEY = "emberbox_api_token";
+const THEME_KEY = "emberbox_theme";
+const ICONS = {
+  sun: `<svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
+  moon: `<svg class="icon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
+  zap: `<svg class="icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+  play: `<svg class="icon" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>`,
+  stop: `<svg class="icon" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`,
+  screen: `<svg class="icon" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>`,
+  key: `<svg class="icon" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6M15.5 7.5 19 11"/></svg>`,
+  camera: `<svg class="icon" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><circle cx="12" cy="13" r="3"/></svg>`,
+  reset: `<svg class="icon" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>`,
+  copy: `<svg class="icon" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`
+};
+const MODE_HINTS = {
+  enforce: "Strict allowlist only — all other domains are dropped.",
+  ask: "Unknown domains pause cleanly until you approve or deny.",
+  audit: "Public web allowed & logged — LAN, RFC1918 & raw IPs blocked."
+};
+
+let token = localStorage.getItem(TOKEN_KEY) || "";
+let sessions = [];
+let routesCfg = { default_session: "antigravity", rules: [] };
+let selected = null;
+let reqBySession = {};
+let auditEvents = [];
+let sseAbort = null;
+
+function syncThemeBtn() {
+  const cur = document.documentElement.getAttribute("data-theme") || "dark";
+  const btn = document.getElementById("theme-btn");
+  btn.innerHTML = cur === "dark" ? `${ICONS.sun} Light` : `${ICONS.moon} Dark`;
+}
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute("data-theme") || "dark";
+  const next = cur === "dark" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next);
+  localStorage.setItem(THEME_KEY, next);
+  syncThemeBtn();
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+}
+function fmtBytes(b) {
+  b = Number(b || 0);
+  if (b < 1024) return b + " B";
+  if (b < 1048576) return (b / 1024).toFixed(1) + " KiB";
+  return (b / 1048576).toFixed(1) + " MiB";
+}
+function toast(msg, isErr = false) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.className = "show" + (isErr ? " err" : "");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.className = "", 4200);
+}
+async function copyText(val, label) {
+  try {
+    await navigator.clipboard.writeText(val);
+    toast(`Copied ${label}`);
+  } catch {
+    prompt(`Copy ${label}:`, val);
+  }
+}
+
+async function api(path, opts = {}) {
+  const headers = Object.assign({ "Authorization": "Bearer " + token }, opts.headers || {});
+  if (opts.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+  const res = await fetch(path, Object.assign({}, opts, { headers }));
+  if (res.status === 401) {
+    openAuthModal();
+    throw new Error("Unauthorized — check Bearer token");
+  }
+  const text = await res.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
+  if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+  return data;
+}
+
+function openAuthModal() {
+  document.getElementById("token-input").value = token;
+  document.getElementById("auth-modal").classList.add("open");
+  setTimeout(() => document.getElementById("token-input").focus(), 30);
+}
+function closeAuthModal() { document.getElementById("auth-modal").classList.remove("open"); }
+function saveToken() {
+  token = document.getElementById("token-input").value.trim();
+  if (!token) return toast("Token cannot be empty", true);
+  localStorage.setItem(TOKEN_KEY, token);
+  closeAuthModal();
+  refreshAll();
+}
+function clearToken() {
+  token = "";
+  localStorage.removeItem(TOKEN_KEY);
+  document.getElementById("token-input").value = "";
+  toast("Token cleared");
+}
+
+async function openCreateModal() {
+  document.getElementById("create-modal").classList.add("open");
+  try {
+    const t = await api("/templates");
+    const sel = document.getElementById("c-template");
+    if (Array.isArray(t.templates) && t.templates.length) {
+      sel.innerHTML = t.templates.map(x => `<option value="${esc(x.name)}">${esc(x.name)}</option>`).join("");
+    }
+  } catch {}
+}
+function closeCreateModal() { document.getElementById("create-modal").classList.remove("open"); }
+
+async function createSession() {
+  const btn = document.getElementById("c-submit");
+  const name = document.getElementById("c-name").value.trim().toLowerCase();
+  if (!name) return toast("Enter a session name", true);
+  btn.disabled = true;
+  btn.textContent = "Booting…";
+  try {
+    await api("/sessions", {
+      method: "POST",
+      body: JSON.stringify({
+        name,
+        template: document.getElementById("c-template").value,
+        proxy_mode: document.getElementById("c-mode").value,
+        start_url: document.getElementById("c-url").value.trim(),
+        vcpu: Number(document.getElementById("c-vcpu").value) || 2,
+        mem_mib: Number(document.getElementById("c-mem").value) || 2560,
+        auto_start: true
+      })
+    });
+    closeCreateModal();
+    document.getElementById("c-name").value = "";
+    selected = name;
+    toast(`Created and started "${name}"`);
+    await refreshAll();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Create & Boot";
+  }
+}
+
+async function refreshAll() {
+  if (!token) return openAuthModal();
+  try {
+    const [health, list, rcfg] = await Promise.all([
+      api("/health"),
+      api("/sessions"),
+      api("/routes").catch(() => ({ default_session: "antigravity", rules: [] }))
+    ]);
+    routesCfg = rcfg || { default_session: "antigravity", rules: [] };
+    document.getElementById("ver-badge").textContent = "v" + (health.version || "?");
+    document.getElementById("health-sub").textContent =
+      `Firecracker Chrome MicroVMs · ${health.builtin_proxy ? "Built-in Zero-Trust Proxy" : "External Proxy"} · MCP ${health.mcp_endpoint || "/mcp"}`;
+    document.getElementById("stat-idle").textContent =
+      health.idle_freeze_min ? `Auto-idle freeze: ${health.idle_freeze_min}m` : "Auto-idle freeze: off";
+
+    sessions = list.sessions || [];
+    if (!selected && sessions.length) selected = sessions[0].name;
+    if (selected && !sessions.some(s => s.name === selected)) selected = sessions[0]?.name || null;
+
+    await Promise.all(sessions.map(async s => {
+      try { reqBySession[s.name] = await api(`/sessions/${encodeURIComponent(s.name)}/requests`); }
+      catch {}
+    }));
+
+    renderStats();
+    renderGrid();
+    renderRoutes();
+    if (selected) await renderDetail(false);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function renderStats() {
+  const running = sessions.filter(s => s.running).length;
+  const frozen = sessions.length - running;
+  const rss = sessions.reduce((acc, s) => acc + Number(s.host_rss_mib || 0), 0);
+  const pending = Object.values(reqBySession).reduce((acc, r) => acc + (r?.pending?.length || 0), 0);
+  document.getElementById("stat-running").textContent = running;
+  document.getElementById("stat-total").textContent = `${sessions.length} total session${sessions.length === 1 ? "" : "s"}`;
+  document.getElementById("stat-frozen").textContent = frozen;
+  document.getElementById("stat-rss").textContent = rss.toFixed(1) + " MiB";
+  document.getElementById("stat-pending").textContent = pending;
+}
+
+function renderGrid() {
+  const grid = document.getElementById("sessions-grid");
+  if (!sessions.length) {
+    grid.innerHTML = `<div class="empty">No Emberbox sessions yet. Click <b>New MicroVM</b> to launch one.</div>`;
+    return;
+  }
+  grid.innerHTML = sessions.map(s => {
+    const rq = reqBySession[s.name] || {};
+    const mode = rq.proxy_mode || "enforce";
+    const pendingN = (rq.pending || []).length;
+    const isSel = s.name === selected;
+    const snaps = (s.snapshots || []).map(sn => `
+      <span class="snap-chip">
+        <span>${esc(sn)}</span>
+        <button onclick="event.stopPropagation();restoreSnap('${esc(s.name)}','${esc(sn)}')" title="Restore in ~5ms">${ICONS.zap}</button>
+      </span>
+    `).join("");
+
+    return `
+      <div class="card ${isSel ? "selected" : ""}" onclick="selectSession('${esc(s.name)}')">
+        <div class="card-head">
+          <div class="card-title">
+            <span>${esc(s.name)}</span>
+            <span class="badge ${s.running ? "badge-run" : "badge-frozen"}">
+              <span class="dot ${s.running ? "dot-pulse" : ""}"></span>
+              ${s.running ? "RUNNING" : "FROZEN"}
+            </span>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center">
+            ${pendingN ? `<span class="badge badge-warn">${pendingN} pending</span>` : ""}
+            <span class="badge">${esc(mode)}</span>
+          </div>
+        </div>
+
+        <div class="meta-row">
+          <span>slot ${s.slot}</span>
+          <span>${esc(s.tap)}</span>
+          <span>${Number(s.host_rss_mib || 0).toFixed(1)} MiB</span>
+          ${s.pid ? `<span>PID ${s.pid}</span>` : ""}
+          <span>↓${fmtBytes(s.tap_rx_bytes)} ↑${fmtBytes(s.tap_tx_bytes)}</span>
+        </div>
+
+        <div class="actions" onclick="event.stopPropagation()">
+          ${s.running ? `
+            <a class="btn btn-green btn-sm" href="${esc(s.novnc)}" target="_blank" rel="noopener">${ICONS.screen} Open noVNC</a>
+            <button class="btn-sm" onclick="copyVncPw('${esc(s.name)}')">${ICONS.key} VNC Pass</button>
+            <button class="btn-sm btn-blue" onclick="promptSnapshot('${esc(s.name)}')">${ICONS.camera} Snapshot</button>
+            ${(s.snapshots || []).includes("clean") ? `<button class="btn-sm" onclick="restoreSnap('${esc(s.name)}','clean')" title="Reset RAM &amp; disk to 'clean' snapshot (~5ms)">${ICONS.reset} Reset</button>` : ""}
+            <button class="btn-sm btn-red" onclick="vmAction('${esc(s.name)}','stop')">${ICONS.stop} Freeze</button>
+          ` : `
+            <button class="btn-sm btn-primary" onclick="vmAction('${esc(s.name)}','thaw')">${ICONS.zap} Thaw (~5ms)</button>
+            ${(s.snapshots || []).includes("clean") ? `<button class="btn-sm" onclick="restoreSnap('${esc(s.name)}','clean')" title="Restore fresh 'clean' snapshot (~5ms)">${ICONS.reset} Reset</button>` : ""}
+            <button class="btn-sm" onclick="vmAction('${esc(s.name)}','start')">${ICONS.play} Cold Boot</button>
+          `}
+        </div>
+
+        <div class="snaps" onclick="event.stopPropagation()">
+          <span style="font-size:11.5px;color:var(--muted)">Snapshots</span>
+          ${snaps || `<span style="font-size:11.5px;color:var(--muted)">none</span>`}
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+async function selectSession(name) {
+  selected = name;
+  renderGrid();
+  await renderDetail(true);
+  connectSse(name);
+}
+
+async function renderDetail(reloadAllowlist) {
+  const s = sessions.find(x => x.name === selected);
+  const panel = document.getElementById("detail-panel");
+  if (!s) { panel.style.display = "none"; return; }
+  panel.style.display = "block";
+
+  document.getElementById("det-name").textContent = s.name;
+  const st = document.getElementById("det-state");
+  st.className = "badge " + (s.running ? "badge-run" : "badge-frozen");
+  st.innerHTML = `<span class="dot ${s.running ? "dot-pulse" : ""}"></span> ${s.running ? "RUNNING" : "FROZEN"}`;
+
+  const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
+  const cdpWs = `${wsProto}//${location.host}/sessions/${s.name}/cdp`;
+  document.getElementById("det-endpoints").innerHTML = `
+    <a class="pill-link" href="${esc(s.novnc)}" target="_blank" rel="noopener">${ICONS.screen} noVNC · ${esc(s.novnc.replace(/^https?:\/\//,""))}</a>
+    <span class="pill-link" onclick="copyText('${esc(cdpWs)}','CDP WebSocket URL')" title="Click to copy CDP WS URL">${ICONS.copy} CDP WS · /sessions/${esc(s.name)}/cdp</span>
+  `;
+
+  const rq = reqBySession[s.name] || {};
+  const mode = rq.proxy_mode || "enforce";
+  document.querySelectorAll("#mode-seg button").forEach(b => {
+    b.classList.toggle("active", b.dataset.mode === mode);
+  });
+  document.getElementById("mode-hint").textContent = MODE_HINTS[mode] || "";
+
+  const pending = rq.pending || [];
+  const pWrap = document.getElementById("det-pending-wrap");
+  if (pending.length) {
+    pWrap.style.display = "block";
+    document.getElementById("det-pending-list").innerHTML = pending.map(r => `
+      <div class="list-item">
+        <span class="mono"><b>${esc(r.host)}</b>:${r.port}</span>
+        <div style="display:flex;gap:5px">
+          <button class="btn-xs btn-green" onclick="resolveReq('${esc(s.name)}','${esc(r.id)}','allow_once')">Allow Once</button>
+          <button class="btn-xs btn-blue" onclick="resolveReq('${esc(s.name)}','${esc(r.id)}','allow_always')">Allow Always</button>
+          <button class="btn-xs btn-red" onclick="resolveReq('${esc(s.name)}','${esc(r.id)}','deny')">Deny</button>
+        </div>
+      </div>
+    `).join("");
+  } else {
+    pWrap.style.display = "none";
+  }
+
+  const blocked = rq.recent_blocked || [];
+  document.getElementById("det-blocked-count").textContent = blocked.length;
+  document.getElementById("det-blocked-list").innerHTML = blocked.length
+    ? blocked.map(b => `
+        <div class="list-item">
+          <span class="mono">${esc(b.host)}:${b.port} <span style="color:var(--muted)">(×${b.count})</span></span>
+          <button class="btn-xs" onclick="quickAllow('${esc(b.host)}')">+ Allow</button>
+        </div>
+      `).join("")
+    : `<div class="empty">None blocked</div>`;
+
+  const audited = rq.recent_audited || [];
+  document.getElementById("det-audited-count").textContent = audited.length;
+  document.getElementById("det-audited-list").innerHTML = audited.length
+    ? audited.map(b => `
+        <div class="list-item">
+          <span class="mono">${esc(b.host)}:${b.port} <span style="color:var(--muted)">(×${b.count})</span></span>
+          <button class="btn-xs" onclick="quickAllow('${esc(b.host)}')">+ Allow</button>
+        </div>
+      `).join("")
+    : `<div class="empty">No audited domains yet</div>`;
+
+  const diffSel = document.getElementById("det-diff-snap");
+  const curSnap = diffSel.value;
+  diffSel.innerHTML = (s.snapshots || []).map(sn => `<option value="${esc(sn)}">${esc(sn)}</option>`).join("")
+    || `<option value="">no snapshots</option>`;
+  if (curSnap && (s.snapshots || []).includes(curSnap)) diffSel.value = curSnap;
+
+  const ta = document.getElementById("det-allowlist");
+  if (reloadAllowlist || ta.dataset.loadedFor !== s.name) {
+    try {
+      const al = await api(`/sessions/${encodeURIComponent(s.name)}/allowlist`);
+      ta.value = al.allowlist || "";
+      ta.dataset.loadedFor = s.name;
+    } catch {}
+  }
+
+  try {
+    const au = await api(`/sessions/${encodeURIComponent(s.name)}/audit?limit=120`);
+    auditEvents = au.events || [];
+  } catch {
+    auditEvents = [];
+  }
+  renderAudit();
+}
+
+function fmtTime(unix) {
+  if (!unix) return "—";
+  const d = new Date(Number(unix) * 1000);
+  return d.toLocaleTimeString([], { hour12: false });
+}
+
+function actionClass(act) {
+  if (act === "AUTO_ROUTE") return "act-route";
+  if (act === "NAVIGATE" || act === "NEW_TAB" || act === "CLOSE_TAB") return "act-nav";
+  if (act === "CLICK" || act === "TYPE" || act === "UPLOAD" || act === "EVAL" || act === "COOKIES") return "act-input";
+  if (act === "THAW" || act === "SNAPSHOT" || act === "RESTORE" || act === "SCREENSHOT" || act === "APPROVAL") return "act-ok";
+  return "";
+}
+
+function renderAudit() {
+  const srcFilter = document.getElementById("audit-src-filter").value;
+  const q = (document.getElementById("audit-search").value || "").trim().toLowerCase();
+  const rows = auditEvents.filter(e => {
+    if (srcFilter !== "all" && e.source !== srcFilter) return false;
+    if (q && !(String(e.action).toLowerCase().includes(q) || String(e.detail).toLowerCase().includes(q))) return false;
+    return true;
+  });
+  document.getElementById("det-audit-count").textContent = rows.length;
+  const el = document.getElementById("det-audit-list");
+  el.innerHTML = rows.length
+    ? rows.map(e => `
+        <div class="audit-row" title="${esc(e.detail)}">
+          <span class="audit-ts">${esc(fmtTime(e.ts_unix))}</span>
+          <span class="audit-src">${esc(e.source)}</span>
+          <span class="act-badge ${actionClass(e.action)}">${esc(e.action)}</span>
+          <span class="audit-detail">${esc(e.detail)}</span>
+        </div>
+      `).join("")
+    : `<div class="empty">No matching MCP/CDP actions recorded yet.</div>`;
+}
+
+async function clearAuditLog() {
+  if (!selected) return;
+  try {
+    await api(`/sessions/${encodeURIComponent(selected)}/audit`, { method: "DELETE" });
+    auditEvents = [];
+    renderAudit();
+    toast(`Cleared audit log for "${selected}"`);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function vmAction(name, action) {
+  try {
+    toast(`${action} "${name}"…`);
+    const res = await api(`/sessions/${encodeURIComponent(name)}/${action}`, { method: "POST" });
+    toast(res.output || `${action} complete`);
+    await refreshAll();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function promptSnapshot(name) {
+  const snap = prompt(`Snapshot name for "${name}" (lowercase a-z, 0-9, -, _):`, "clean");
+  if (!snap) return;
+  try {
+    toast(`Snapshotting "${name}" → "${snap}"…`);
+    const res = await api(`/sessions/${encodeURIComponent(name)}/snapshot`, {
+      method: "POST",
+      body: JSON.stringify({ snap: snap.trim(), stay_paused: false })
+    });
+    toast(res.output || "Snapshot saved");
+    await refreshAll();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function restoreSnap(name, snap) {
+  try {
+    const res = await api(`/sessions/${encodeURIComponent(name)}/restore`, {
+      method: "POST",
+      body: JSON.stringify({ snap })
+    });
+    toast(res.output || `Restored ${snap}`);
+    await refreshAll();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function copyVncPw(name) {
+  try {
+    const res = await api(`/sessions/${encodeURIComponent(name)}/vnc-password`);
+    await copyText(res.password || "", `VNC password for "${name}"`);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function setMode(mode) {
+  if (!selected) return;
+  try {
+    await api(`/sessions/${encodeURIComponent(selected)}/proxy-mode`, {
+      method: "PUT",
+      body: JSON.stringify({ proxy_mode: mode })
+    });
+    toast(`"${selected}" egress policy → ${mode}`);
+    await refreshAll();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function saveAllowlist() {
+  if (!selected) return;
+  const allowlist = document.getElementById("det-allowlist").value;
+  try {
+    await api(`/sessions/${encodeURIComponent(selected)}/allowlist`, {
+      method: "PUT",
+      body: JSON.stringify({ allowlist })
+    });
+    toast(`Saved allowlist for "${selected}"`);
+    await refreshAll();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function quickAllow(host) {
+  const ta = document.getElementById("det-allowlist");
+  const lines = ta.value.split("\n").map(x => x.trim()).filter(Boolean);
+  if (!lines.includes(host)) {
+    ta.value = (ta.value.trimEnd() ? ta.value.trimEnd() + "\n" : "") + host + "\n";
+  }
+  await saveAllowlist();
+}
+
+async function resolveReq(name, id, action) {
+  try {
+    await api(`/sessions/${encodeURIComponent(name)}/requests/${encodeURIComponent(id)}`, {
+      method: "POST",
+      body: JSON.stringify({ action })
+    });
+    toast(`${action} applied`);
+    await refreshAll();
+    if (action === "allow_always") await renderDetail(true);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function runDiff() {
+  if (!selected) return;
+  const snap = document.getElementById("det-diff-snap").value;
+  if (!snap) return toast("No snapshot available", true);
+  const out = document.getElementById("det-diff-out");
+  out.innerHTML = `<div class="empty">Scanning ext4 image out-of-band…</div>`;
+  try {
+    const rep = await api(`/sessions/${encodeURIComponent(selected)}/diff?snap=${encodeURIComponent(snap)}`);
+    const rows = [
+      ...(rep.added || []).map(f => ({ kind: "+ added", color: "var(--green-fg)", ...f })),
+      ...(rep.modified || []).map(f => ({ kind: "~ modified", color: "var(--amber-fg)", ...f })),
+      ...(rep.removed || []).map(f => ({ kind: "- removed", color: "var(--red-fg)", ...f })),
+    ];
+    out.innerHTML = rows.length
+      ? rows.map(r => `
+          <div class="list-item">
+            <span class="mono"><span style="color:${r.color}">${r.kind}</span> ${esc(r.path)}</span>
+            <span class="mono" style="color:var(--muted)">${fmtBytes(r.size)}</span>
+          </div>
+        `).join("")
+      : `<div class="empty">Clean — no file changes vs. "${esc(snap)}"</div>`;
+  } catch (e) {
+    out.innerHTML = `<div class="empty" style="color:var(--red-fg)">${esc(e.message)}</div>`;
+  }
+}
+
+async function copyMcpSnippet() {
+  if (!selected) return;
+  const snippet = `emberbox login --url ${location.origin} --session ${selected}\nemberbox install-mcp antigravity --auto-route`;
+  await copyText(snippet, `Auto-route CLI setup`);
+}
+
+function renderRoutes() {
+  const panel = document.getElementById("routes-panel");
+  if (!sessions.length) { panel.style.display = "none"; return; }
+  panel.style.display = "block";
+  const names = sessions.map(s => s.name);
+  const defSel = document.getElementById("route-default");
+  const tgtSel = document.getElementById("route-target");
+  const curTarget = tgtSel.value;
+  defSel.innerHTML = names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  tgtSel.innerHTML = names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  if (names.includes(routesCfg.default_session)) defSel.value = routesCfg.default_session;
+  if (curTarget && names.includes(curTarget)) tgtSel.value = curTarget;
+
+  const chips = document.getElementById("route-chips");
+  const rules = routesCfg.rules || [];
+  chips.innerHTML = rules.length
+    ? rules.map((r, i) => `
+        <span class="route-chip">
+          <span>${esc(r.pattern)}</span>
+          <span class="route-arrow">→</span>
+          <span class="route-target">${esc(r.session)}</span>
+          <button class="btn-xs btn-ghost" onclick="removeRouteRule(${i})" title="Remove route">×</button>
+        </span>
+      `).join("")
+    : `<span style="color:var(--muted);font-size:12px">No domain rules yet — all URLs route to <b>${esc(routesCfg.default_session)}</b>.</span>`;
+}
+
+async function saveRoutesCfg(next) {
+  try {
+    routesCfg = await api("/routes", { method: "PUT", body: JSON.stringify(next) });
+    renderRoutes();
+    toast("Saved domain routing rules");
+  } catch (e) { toast(e.message, true); }
+}
+
+async function saveDefaultRoute() {
+  const def = document.getElementById("route-default").value;
+  await saveRoutesCfg({ default_session: def, rules: routesCfg.rules || [] });
+}
+
+async function addRouteRule() {
+  const pat = document.getElementById("route-pattern").value.trim().toLowerCase();
+  const sess = document.getElementById("route-target").value;
+  if (!pat) return toast("Enter a domain pattern (e.g. *.linkedin.com)", true);
+  const nextRules = [...(routesCfg.rules || []), { pattern: pat, session: sess }];
+  document.getElementById("route-pattern").value = "";
+  await saveRoutesCfg({ default_session: routesCfg.default_session || sess, rules: nextRules });
+}
+
+async function removeRouteRule(idx) {
+  const nextRules = (routesCfg.rules || []).filter((_, i) => i !== idx);
+  await saveRoutesCfg({ default_session: routesCfg.default_session, rules: nextRules });
+}
+
+function connectSse(name) {
+  if (sseAbort) sseAbort.abort();
+  if (!token || !name) return;
+  sseAbort = new AbortController();
+  (async () => {
+    try {
+      const res = await fetch(`/sessions/${encodeURIComponent(name)}/events`, {
+        headers: { "Authorization": "Bearer " + token },
+        signal: sseAbort.signal
+      });
+      if (!res.ok || !res.body) return;
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = dec.decode(value, { stream: true });
+        if (chunk.includes("event: domain_request")) await refreshAll();
+      }
+    } catch {}
+  })();
+}
+
+syncThemeBtn();
+if (!token) {
+  openAuthModal();
+} else {
+  refreshAll().then(() => { if (selected) connectSse(selected); });
+}
+setInterval(() => { if (token && !document.hidden) refreshAll(); }, 4000);
+</script>
+</body>
+</html>

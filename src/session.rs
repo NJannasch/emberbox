@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -25,6 +27,8 @@ pub struct SessionMeta {
     pub proxy_port: u16,
     pub novnc_port: u16,
     pub mcp_port: u16,
+    #[serde(default)]
+    pub cdp_port: u16,
     pub vcpu: u8,
     pub mem_mib: u32,
     pub start_url: String,
@@ -53,6 +57,7 @@ pub struct SessionInspect {
     pub tap_tx_bytes: u64,
     pub novnc: String,
     pub mcp: String,
+    pub cdp: String,
     pub proxy: String,
     pub snapshots: Vec<String>,
 }
@@ -78,12 +83,21 @@ impl SessionMeta {
             proxy_port: cfg.base_proxy_port + slot,
             novnc_port: cfg.base_novnc_port + slot,
             mcp_port: cfg.base_mcp_port + slot,
+            cdp_port: cfg.base_cdp_port + slot,
             vcpu,
             mem_mib,
             start_url: start_url.to_string(),
             template: "chrome".to_string(),
             pid: 0,
             bridge_pids: Vec::new(),
+        }
+    }
+
+    pub fn effective_cdp_port(&self, cfg: &HostConfig) -> u16 {
+        if self.cdp_port != 0 {
+            self.cdp_port
+        } else {
+            cfg.base_cdp_port + self.slot
         }
     }
 }
@@ -154,6 +168,10 @@ fn active_sessions(cfg: &HostConfig) -> Vec<SessionMeta> {
         .collect()
 }
 
+pub fn sync_firewall(cfg: &HostConfig) -> Result<()> {
+    sync_nftables(cfg, &active_sessions(cfg))
+}
+
 fn stop_bridges(cfg: &HostConfig, meta: &mut SessionMeta) -> Result<()> {
     for bp in &meta.bridge_pids {
         kill_pid(*bp, "-TERM");
@@ -166,9 +184,11 @@ fn start_bridges(cfg: &HostConfig, meta: &mut SessionMeta) -> Result<()> {
     stop_bridges(cfg, meta)?;
     let exe = std::env::current_exe().context("resolve current fc-browser binary path")?;
     let mut pids = Vec::new();
+    let allowed = cfg.allowed_clients_csv();
     let rules = [
         (meta.novnc_port, 6080u16, cfg.lan_cidr.clone()),
-        (meta.mcp_port, 8931u16, format!("{}/32", cfg.proxy_host_ip)),
+        (meta.mcp_port, 8931u16, allowed.clone()),
+        (meta.effective_cdp_port(cfg), 9222u16, allowed),
     ];
     for (host_port, guest_port, cidr) in rules {
         let listen = format!("{}:{}", cfg.host_lan_ip, host_port);
@@ -178,6 +198,7 @@ fn start_bridges(cfg: &HostConfig, meta: &mut SessionMeta) -> Result<()> {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        #[cfg(unix)]
         unsafe {
             cmd.pre_exec(|| {
                 // Start in its own session so stopping parent doesn't SIGHUP bridge.
@@ -208,6 +229,7 @@ fn spawn_firecracker(cfg: &HostConfig, sock: &Path, log_file: File) -> Result<i3
         .stdin(Stdio::null())
         .stdout(Stdio::from(log_file.try_clone()?))
         .stderr(Stdio::from(log_file));
+    #[cfg(unix)]
     unsafe {
         cmd.pre_exec(|| {
             libc_setsid();
@@ -391,7 +413,7 @@ pub fn start(cfg: &HostConfig, name: &str) -> Result<String> {
     }
 
     Ok(format!(
-        "STARTED session={} pid={} boot_ms={} novnc=http://{}:{}/vnc.html mcp=http://{}:{}/mcp proxy=http://{}:{}",
+        "STARTED session={} pid={} boot_ms={} novnc=http://{}:{}/vnc.html mcp=http://{}:{}/mcp cdp=http://{}:{} proxy=http://{}:{}",
         meta.name,
         pid,
         t0.elapsed().as_millis(),
@@ -399,6 +421,8 @@ pub fn start(cfg: &HostConfig, name: &str) -> Result<String> {
         meta.novnc_port,
         cfg.host_lan_ip,
         meta.mcp_port,
+        cfg.host_lan_ip,
+        meta.effective_cdp_port(cfg),
         proxy_host,
         meta.proxy_port
     ))
@@ -535,7 +559,7 @@ pub fn restore(cfg: &HostConfig, name: &str, snap: &str) -> Result<String> {
     )?;
 
     Ok(format!(
-        "RESTORED session={} snap={} pid={} restore_ms={:.1} novnc=http://{}:{}/vnc.html mcp=http://{}:{}/mcp",
+        "RESTORED session={} snap={} pid={} restore_ms={:.1} novnc=http://{}:{}/vnc.html mcp=http://{}:{}/mcp cdp=http://{}:{}",
         meta.name,
         snap,
         pid,
@@ -543,7 +567,9 @@ pub fn restore(cfg: &HostConfig, name: &str, snap: &str) -> Result<String> {
         cfg.host_lan_ip,
         meta.novnc_port,
         cfg.host_lan_ip,
-        meta.mcp_port
+        meta.mcp_port,
+        cfg.host_lan_ip,
+        meta.effective_cdp_port(cfg)
     ))
 }
 
@@ -594,8 +620,11 @@ pub fn set_vnc_password(cfg: &HostConfig, name: &str, password: &str) -> Result<
         )?;
         let pw_txt = vnc_dir.join("vnc-password.txt");
         fs::write(&pw_txt, format!("{pw}\n"))?;
-        fs::set_permissions(vnc_dir.join("passwd"), fs::Permissions::from_mode(0o600))?;
-        fs::set_permissions(&pw_txt, fs::Permissions::from_mode(0o600))?;
+        #[cfg(unix)]
+        {
+            fs::set_permissions(vnc_dir.join("passwd"), fs::Permissions::from_mode(0o600))?;
+            fs::set_permissions(&pw_txt, fs::Permissions::from_mode(0o600))?;
+        }
         run_cmd(
             "chroot",
             &[
@@ -675,6 +704,7 @@ pub fn inspect_meta(cfg: &HostConfig, meta: &SessionMeta) -> SessionInspect {
         tap_tx_bytes: tx,
         novnc: format!("http://{}:{}/vnc.html", cfg.host_lan_ip, meta.novnc_port),
         mcp: format!("http://{}:{}/mcp", cfg.host_lan_ip, meta.mcp_port),
+        cdp: format!("http://{}:{}", cfg.host_lan_ip, meta.effective_cdp_port(cfg)),
         proxy: format!(
             "http://{}:{}",
             if cfg.builtin_proxy {

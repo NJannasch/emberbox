@@ -35,9 +35,30 @@ pub fn delete_tap(meta: &SessionMeta) {
         .status();
 }
 
+fn effective_clients(cfg: &HostConfig) -> Vec<String> {
+    if cfg.allowed_client_cidrs.is_empty() {
+        vec![cfg.proxy_host_ip.clone()]
+    } else {
+        cfg.allowed_client_cidrs
+            .iter()
+            .map(|c| c.strip_suffix("/32").unwrap_or(c).to_string())
+            .collect()
+    }
+}
+
+fn nft_saddr_expr(clients: &[String]) -> String {
+    if clients.len() == 1 {
+        clients[0].clone()
+    } else {
+        format!("{{ {} }}", clients.join(", "))
+    }
+}
+
 /// Render the isolated `table inet fc_browser` nftables ruleset.
 /// Pure function so it can be unit-tested without root/nft.
 pub fn render_nftables(cfg: &HostConfig, active: &[SessionMeta]) -> String {
+    let clients = effective_clients(cfg);
+    let client_expr = nft_saddr_expr(&clients);
     let mut lines = vec![
         "table inet fc_browser".to_string(),
         "delete table inet fc_browser".to_string(),
@@ -60,14 +81,20 @@ pub fn render_nftables(cfg: &HostConfig, active: &[SessionMeta]) -> String {
         r#"    iifname "fc-br*" drop"#.to_string(),
         format!(
             "    ip daddr {} tcp dport {} ip saddr != {} drop",
-            cfg.host_lan_ip, cfg.api_port, cfg.proxy_host_ip
+            cfg.host_lan_ip, cfg.api_port, client_expr
         ),
     ]);
 
     for m in active {
         lines.push(format!(
             "    ip daddr {} tcp dport {} ip saddr != {} drop",
-            cfg.host_lan_ip, m.mcp_port, cfg.proxy_host_ip
+            cfg.host_lan_ip, m.mcp_port, client_expr
+        ));
+        lines.push(format!(
+            "    ip daddr {} tcp dport {} ip saddr != {} drop",
+            cfg.host_lan_ip,
+            m.effective_cdp_port(cfg),
+            client_expr
         ));
         lines.push(format!(
             "    ip daddr {} tcp dport {} ip saddr != {} drop",
@@ -96,7 +123,11 @@ pub fn render_nftables(cfg: &HostConfig, active: &[SessionMeta]) -> String {
         ));
         lines.push(format!(
             r#"    oifname "{}" ip saddr {} ip daddr {} tcp dport 8931 accept"#,
-            m.tap, cfg.proxy_host_ip, m.guest_ip
+            m.tap, client_expr, m.guest_ip
+        ));
+        lines.push(format!(
+            r#"    oifname "{}" ip saddr {} ip daddr {} tcp dport 9222 accept"#,
+            m.tap, client_expr, m.guest_ip
         ));
     }
 
@@ -172,18 +203,29 @@ mod tests {
             host_lan_ip: "10.0.0.10".into(),
             lan_cidr: "10.0.0.0/24".into(),
             proxy_host_ip: "10.0.0.20".into(),
+            allowed_client_cidrs: vec!["10.0.0.20/32".into()],
             lan_iface: "vmbr0".into(),
             api_port: 18085,
             base_proxy_port: 8899,
             base_novnc_port: 6080,
             base_mcp_port: 8931,
+            base_cdp_port: 9222,
             builtin_proxy: false,
         };
         let s = SessionMeta::new_for_slot(&cfg, "linkedin", 1, 2, 2560, "https://www.linkedin.com");
         let nft = render_nftables(&cfg, &[s]);
         assert!(nft.contains("tcp dport 18085 ip saddr != 10.0.0.20 drop"));
         assert!(nft.contains("tcp dport 8932 ip saddr != 10.0.0.20 drop"));
+        assert!(nft.contains("tcp dport 9223 ip saddr != 10.0.0.20 drop"));
+        assert!(nft.contains(r#"oifname "fc-br1" ip saddr 10.0.0.20 ip daddr 172.16.10.6 tcp dport 9222 accept"#));
         assert!(nft.contains(r#"iifname "fc-br1" ip saddr 172.16.10.6 ip daddr 10.0.0.20 tcp dport 8900 accept"#));
         assert!(nft.contains(r#"iifname "fc-br*" drop"#));
+
+        let mut cfg_multi = cfg.clone();
+        cfg_multi.allowed_client_cidrs = vec!["10.0.0.20/32".into(), "10.0.0.42/32".into()];
+        let s2 = SessionMeta::new_for_slot(&cfg_multi, "work", 1, 2, 2560, "https://example.com");
+        let nft_multi = render_nftables(&cfg_multi, &[s2]);
+        assert!(nft_multi.contains("tcp dport 18085 ip saddr != { 10.0.0.20, 10.0.0.42 } drop"));
+        assert!(nft_multi.contains("tcp dport 9223 ip saddr != { 10.0.0.20, 10.0.0.42 } drop"));
     }
 }

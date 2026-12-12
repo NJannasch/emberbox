@@ -1,12 +1,15 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use serde_json::Value;
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::Duration;
 
 /// Send a synchronous HTTP/1.1 JSON request over Firecracker's Unix API socket.
+#[cfg(unix)]
 pub fn call(sock_path: &Path, method: &str, path: &str, body: Option<&Value>) -> Result<String> {
+    use anyhow::Context;
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
     let mut stream = UnixStream::connect(sock_path)
         .with_context(|| format!("connect Firecracker socket {}", sock_path.display()))?;
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
@@ -45,4 +48,9 @@ pub fn call(sock_path: &Path, method: &str, path: &str, body: Option<&Value>) ->
         bail!("Firecracker API {method} {path} failed: {text}");
     }
     Ok(status.to_string())
+}
+
+#[cfg(not(unix))]
+pub fn call(_sock_path: &Path, _method: &str, _path: &str, _body: Option<&Value>) -> Result<String> {
+    bail!("Firecracker microVM host commands require Linux with /dev/kvm")
 }

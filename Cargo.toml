@@ -1,6 +1,6 @@
 [package]
 name = "emberbox"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 description = "Self-contained Rust Firecracker microVM browser sandbox with built-in Freeze-on-Ask domain-allowlist proxy, noVNC, Playwright MCP, and ~5ms snapshot/restore"
 license = "MIT OR Apache-2.0"
@@ -8,12 +8,13 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 anyhow = "1"
 async-stream = "0.3"
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 clap = { version = "4", features = ["derive", "env"] }
 futures-util = "0.3"
 ipnet = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.29"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

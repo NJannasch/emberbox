@@ -86,6 +86,17 @@ echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] http://dl.g
 apt-get update -qq
 apt-get install -y -qq google-chrome-stable
 
+# Pre-install uBlock Origin Lite (MV3) via Chrome managed policy to strip ads/trackers
+# and eliminate ad-network noise in Freeze-on-Ask mode.
+mkdir -p /etc/opt/chrome/policies/managed
+cat > /etc/opt/chrome/policies/managed/emberbox.json <<'POLICY'
+{
+  "ExtensionInstallForcelist": [
+    "ddkjiahejlhfcafbddmgiahcphecmpfh;https://clients2.google.com/service/update2/crx"
+  ]
+}
+POLICY
+
 curl -fsSL https://deb.nodesource.com/setup_22.x | bash - >/dev/null 2>&1
 apt-get install -y -qq nodejs
 mkdir -p /opt/playwright-mcp
@@ -171,6 +182,9 @@ su -s /bin/bash browser -c "DISPLAY=:99 TZ=\${TZ} LANG=\${LANG} /usr/bin/google-
   --no-first-run \
   --no-default-browser-check \
   --disable-blink-features=AutomationControlled \
+  --use-gl=angle \
+  --use-angle=swiftshader \
+  --enable-unsafe-swiftshader \
   --lang=\${CHROME_LANG} \
   --window-size=1440,900 \
   --window-position=0,0 \
@@ -181,6 +195,12 @@ for _ in \$(seq 1 40); do
   curl -fsS http://127.0.0.1:9222/json/version >/dev/null 2>&1 && break
   sleep 0.25
 done
+
+# Expose Chrome CDP on the isolated guest TAP IP so host bridge can forward it
+GUEST_IP="\${FC_IP%/*}"
+if [ -n "\$GUEST_IP" ]; then
+  su -s /bin/bash browser -c "/usr/bin/node -e 'const net=require(\"net\");net.createServer(c=>{const u=net.connect(9222,\"127.0.0.1\");c.pipe(u);u.pipe(c);c.on(\"error\",()=>u.destroy());u.on(\"error\",()=>c.destroy());}).listen(9222,process.argv[1]);' '\${GUEST_IP}' >/tmp/cdp-bridge.log 2>&1 &"
+fi
 
 su -s /bin/bash browser -c "cd /opt/playwright-mcp && ./node_modules/.bin/playwright-mcp \
   --cdp-endpoint http://127.0.0.1:9222 \

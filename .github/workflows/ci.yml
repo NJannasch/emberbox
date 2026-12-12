@@ -45,4 +45,4 @@ jobs:
           python-version: "3.12"
       - run: python3 -m py_compile python/emberbox/__init__.py python/emberbox/client.py python/examples/triage_agent.py
       - run: PYTHONPATH=python python3 -c "import emberbox; c = emberbox.EmberboxClient('http://127.0.0.1:18085', 'tok'); assert c.session('demo').name == 'demo'"
-      - run: bash -n scripts/setup.sh templates/chrome/build.sh
+      - run: bash -n scripts/install.sh scripts/setup.sh templates/chrome/build.sh

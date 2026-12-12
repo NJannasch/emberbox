@@ -23,7 +23,13 @@ AI browser agents usually force an ugly choice: run Chrome on your own desktop (
 - **5.1 ms freeze & rollback:** Log into LinkedIn, GitHub, or an internal portal once via `noVNC`, take a snapshot, and restore that exact RAM + disk state in **~5 ms** — or auto-freeze idle sessions to `0%` CPU / `0` RAM.
 - **Watch & co-pilot live:** Every session streams over `noVNC` so you can watch the agent click in real time and take over the mouse/keyboard for 2FA, logins, or CAPTCHAs.
 - **Zero-trust egress + Freeze-on-Ask:** Each microVM sits on an isolated point-to-point `/30` TAP (`fc-brN`, off your LAN broadcast domain). Host `nftables` drops **all** WAN, LAN, DNS, and host traffic except the session's built-in domain-allowlist proxy (`anti-SSRF` blocks all private/RFC1918/CGNAT IPs). Turn on **Freeze-on-Ask** to pause unknown domains and let a **human or a separate AI triage agent** approve/deny live over REST, SSE, or MCP.
-- **Native MCP (both ways):** Each microVM exposes `@playwright/mcp` (25 browser tools) **and** Emberbox itself exposes an 11-tool Control-Plane MCP (`emberbox mcp` stdio + `POST /mcp` HTTP).
+- **Native MCP + Automatic Domain Routing:** Plug a single `chrome_devtools` MCP (`emberbox cdp-mcp --auto-route`) into Antigravity, Claude Code, Cursor, Codex, or OpenCode. Matching domains automatically thaw and route into their dedicated Firecracker microVM (like Firefox Multi-Account Containers, with hardware isolation), with a live **MCP & CDP Action Audit Trail** and built-in **Dark/Light Web UI** (`http://<host>:18085/`).
+
+---
+
+## Built-in Web UI & Multi-Account Containers
+
+![Emberbox Web UI: Multi-Account Firecracker Containers, Freeze-on-Ask, and Live MCP/CDP Audit Trail](docs/webui.png)
 
 ---
 
@@ -58,36 +64,55 @@ AI browser agents usually force an ugly choice: run Chrome on your own desktop (
 
 ## 60-Second Quickstart
 
-**Prerequisites:** Any Linux `x86_64` host with `/dev/kvm` and `nftables`, `iproute2`, `e2fsprogs` (`setup.sh` installs them automatically on Debian/Ubuntu/Proxmox).
+**Prerequisites:**
+- **Host:** Any Linux `x86_64` box with `/dev/kvm` (bare metal, Proxmox, or nested-virt cloud VM).
+- **Laptop / Client:** Linux, macOS, or Windows (no `/dev/kvm`, no Docker, no Python needed).
 
 ```bash
-# Option A: Grab the prebuilt 5.1 MiB binary (no Rust toolchain needed)
-curl -fsSL https://github.com/NJannasch/emberbox/releases/latest/download/emberbox-v0.4.0-linux-x86_64.tar.gz | tar -xz
-sudo install -m 0755 emberbox-v0.4.0-linux-x86_64/emberbox /usr/local/bin/emberbox
-git clone --depth 1 https://github.com/NJannasch/emberbox && cd emberbox
+# 1. On your Linux KVM host (downloads single binary + runs interactive wizard):
+curl -fsSL https://raw.githubusercontent.com/NJannasch/emberbox/main/scripts/install.sh | sudo bash
+sudo emberbox init
+# -> Fetches Firecracker + Linux 6.1 kernel, builds the Chrome + uBO Lite template,
+#    writes /etc/emberbox.env, starts emberbox-api.service, and prints your Web UI URL!
 
-# Option B: Build from source
-# git clone https://github.com/NJannasch/emberbox && cd emberbox && cargo build --release
-
-# 1-command host setup: installs prereqs, builds the `chrome` template,
-# generates /etc/emberbox.env with a random token, and runs `emberbox doctor`
-sudo EMBERBOX_GUEST_TZ=Europe/Berlin EMBERBOX_GUEST_LOCALE=de_DE.UTF-8 ./scripts/setup.sh
-
-# Start the control API + built-in Freeze-on-Ask proxy
-sudo systemctl enable --now emberbox-api.service
-
-# Spin up your first isolated Chrome microVM
-sudo emberbox create default --template chrome --url https://example.com
-sudo emberbox start default
-sudo emberbox snapshot default clean
-sudo emberbox restore default clean   # ~5 ms!
+# 2. On your laptop / coding-agent machine (macOS / Linux / Windows):
+curl -fsSL https://raw.githubusercontent.com/NJannasch/emberbox/main/scripts/install.sh | bash
+emberbox login --url http://<host>:18085 --token "$EMBERBOX_API_TOKEN"
+emberbox install-mcp antigravity --auto-route   # or: claude-code | cursor | codex | opencode
 ```
+
+Open **`http://<host>:18085/`** to manage microVMs, configure **Domain Auto-Routing** (`*.github.com → github-work`), approve **Freeze-on-Ask** requests, and watch the **Live MCP & CDP Action Audit Trail**.
+
+*(Prefer building from source? `git clone https://github.com/NJannasch/emberbox && cd emberbox && cargo build --release && sudo ./scripts/setup.sh`.)*
 
 ---
 
-## Plug Into Claude Code / Cursor / Codex (MCP)
+## Plug Into Antigravity / Claude Code / Cursor / Codex / OpenCode (MCP)
 
-Add Emberbox's Control-Plane MCP to your MCP client config:
+### 1. Remote Chrome DevTools MCP (`chrome_devtools` — 2 commands)
+
+Install the single `emberbox` binary on your laptop (no `/dev/kvm`, no Python, no Docker required on the client):
+
+```bash
+# Direct (LAN / Tailscale — add your PC IP to EMBERBOX_ALLOWED_CLIENT_IPS on the host):
+emberbox login --url http://<host>:18085 --token "$EMBERBOX_API_TOKEN" --session antigravity
+
+# Or via an allowed SSH jump host (zero secrets stored on laptop):
+emberbox login --url http://<host>:18085 --ssh-jump user@jump-host --session antigravity
+
+# Auto-wire your coding agent of choice:
+emberbox install-mcp antigravity   # writes ~/.gemini/config/mcp_config.json (works with /browser!)
+emberbox install-mcp claude-code   # writes ~/.claude.json
+emberbox install-mcp cursor        # writes ~/.cursor/mcp.json
+emberbox install-mcp codex         # updates ~/.codex/config.toml
+emberbox install-mcp opencode      # updates ~/.config/opencode/opencode.json
+```
+
+`emberbox cdp-mcp <session>` connects `chrome-devtools-mcp` directly to Emberbox's Bearer-authenticated, auto-thawing **`/sessions/{name}/cdp`** WebSocket endpoint (`~5 ms` thaw from `auto-idle`/`clean` snapshot, `0 MiB` RAM when idle). Need a plain `http://127.0.0.1:9222` endpoint for Playwright/Puppeteer/DevTools? Run `emberbox cdp-tunnel <session> --port 9222`.
+
+### 2. Control-Plane MCP (sessions, snapshots, allowlists, Freeze-on-Ask approvals)
+
+Add Emberbox's Control-Plane MCP (keep it separate from untrusted browsing sessions, or gate approvals with a human/triage skill):
 
 ```json
 {
@@ -159,11 +184,16 @@ To create a custom template (e.g., `firefox`, `ubuntu-dev`, or a stripped headle
 
 ---
 
-## HTTP / SSE / MCP API (`emberbox serve`)
+## Built-in Web UI & HTTP / SSE / MCP API (`emberbox serve`)
 
-All routes require `Authorization: Bearer $EMBERBOX_API_TOKEN`:
+Open **`http://<host>:18085/`** for the self-contained single-file dashboard (active & frozen microVMs, 1-click ~5 ms thaw/snapshot/restore, `noVNC` + VNC password copy, `enforce`/`ask`/`audit` proxy switcher, inline allowlist editor, live Freeze-on-Ask approvals, and out-of-band Downloads diff).
 
-- `GET /health` · `GET /templates` · `POST /mcp` *(11 Control-Plane MCP tools)*
+All API routes require `Authorization: Bearer $EMBERBOX_API_TOKEN`:
+
+- `GET /` · `GET /ui` *(embedded Web UI with Dark/Light mode, Domain Auto-Routing & Live Action Audit Trail)*
+- `GET /health` · `GET /templates` · `GET/PUT /routes` · `POST /mcp` *(11 Control-Plane MCP tools)*
+- `GET/WS /sessions/{name}/cdp` *(authenticated auto-thaw CDP proxy with server-side action auditing)*
+- `GET/POST/DELETE /sessions/{name}/audit` *(per-session MCP + CDP + control-plane audit trail)*
 - `GET /sessions` · `POST /sessions` · `GET /sessions/{name}/inspect` · `GET /sessions/{name}/diff?snap=<snap>`
 - `POST /sessions/{name}/start` · `stop` · `thaw` · `snapshot` · `restore`
 - `GET/POST /sessions/{name}/vnc-password`

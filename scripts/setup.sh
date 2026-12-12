@@ -17,11 +17,13 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nftables iproute2 e2fsprog
 echo "==> 2/4 Installing emberbox binary..."
 if [ -x "${REPO_DIR}/target/release/emberbox" ]; then
   install -m 0755 "${REPO_DIR}/target/release/emberbox" /usr/local/bin/emberbox
+elif [ -x /usr/local/bin/emberbox ]; then
+  echo "Using existing /usr/local/bin/emberbox"
 elif command -v cargo >/dev/null 2>&1; then
   (cd "$REPO_DIR" && cargo build --release)
   install -m 0755 "${REPO_DIR}/target/release/emberbox" /usr/local/bin/emberbox
 else
-  echo "No prebuilt target/release/emberbox and cargo not found. Install Rust or build first." >&2
+  echo "No prebuilt emberbox binary and cargo not found. Run scripts/install.sh or build first." >&2
   exit 1
 fi
 
@@ -38,10 +40,11 @@ EMBERBOX_DIR=${BASE_DIR}
 EMBERBOX_HOST_LAN_IP=${HOST_IP}
 EMBERBOX_LAN_CIDR=192.168.0.0/16
 EMBERBOX_PROXY_HOST_IP=${HOST_IP}
+EMBERBOX_ALLOWED_CLIENT_IPS=${HOST_IP}
 EMBERBOX_LAN_IF=$(ip route show default | awk '/default/ {print $5; exit}')
 EMBERBOX_BUILTIN_PROXY=true
 EMBERBOX_API_PORT=18085
-EMBERBOX_IDLE_FREEZE_MIN=0
+EMBERBOX_IDLE_FREEZE_MIN=15
 EMBERBOX_API_TOKEN=${TOK}
 EOF
   chmod 600 /etc/emberbox.env

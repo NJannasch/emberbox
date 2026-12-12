@@ -1,11 +1,16 @@
+mod audit;
 mod bridge;
+mod client;
 mod config;
 mod diff;
 mod doctor;
 mod fc_api;
+mod init;
 mod mcp;
+mod mux;
 mod net;
 mod proxy;
+mod routes;
 mod server;
 mod session;
 mod template;
@@ -29,6 +34,30 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Interactive Linux KVM host setup wizard (fetches Firecracker/kernel, builds Chrome template, writes /etc/emberbox.env & systemd units)
+    Init {
+        /// Accept defaults without interactive prompts
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Data directory (default: /opt/firecracker-browser)
+        #[arg(long)]
+        base_dir: Option<String>,
+        /// Guest Chrome timezone (e.g. Europe/Berlin)
+        #[arg(long)]
+        tz: Option<String>,
+        /// Guest Chrome locale (e.g. de_DE.UTF-8)
+        #[arg(long)]
+        locale: Option<String>,
+        /// Comma-separated allowed client IPs/CIDRs for :18085 & CDP
+        #[arg(long)]
+        allowed_clients: Option<String>,
+        /// Auto-idle freeze timeout in minutes (default: 15, 0 = off)
+        #[arg(long)]
+        idle_freeze_min: Option<u64>,
+        /// Skip building the default Chrome rootfs image
+        #[arg(long)]
+        skip_rootfs: bool,
+    },
     /// Preflight check for /dev/kvm, host tools, and Firecracker assets
     Doctor {
         #[arg(long)]
@@ -105,6 +134,78 @@ enum Commands {
         #[arg(long, env = "EMBERBOX_IDLE_FREEZE_MIN", default_value_t = 0)]
         idle_freeze_min: u64,
     },
+    /// Save remote Emberbox connection settings (~/.config/emberbox/client.json) for client/MCP commands
+    Login {
+        /// Emberbox Control API URL (e.g. http://10.0.0.10:18085)
+        #[arg(long)]
+        url: String,
+        /// Bearer API token (optional when fetching from remote env via --ssh-jump)
+        #[arg(long, env = "EMBERBOX_API_TOKEN")]
+        token: Option<String>,
+        /// Optional SSH jump host allowed by Emberbox firewall (e.g. user@jump-host)
+        #[arg(long)]
+        ssh_jump: Option<String>,
+        /// Remote env file on --ssh-jump containing the API token (default: ~/nono-agent/.env)
+        #[arg(long)]
+        remote_token_env: Option<String>,
+        /// Variable name in --remote-token-env (default: FC_BROWSER_API_TOKEN)
+        #[arg(long)]
+        remote_token_var: Option<String>,
+        /// Default Emberbox browser session name
+        #[arg(long, default_value = "antigravity")]
+        session: String,
+        /// Explicit path to Node >= 20 binary (auto-detected if omitted)
+        #[arg(long)]
+        node_bin: Option<String>,
+        /// Explicit path to chrome-devtools-mcp binary (auto-detected if omitted)
+        #[arg(long)]
+        mcp_bin: Option<String>,
+        /// Idle disconnect timeout passed to chrome-devtools-mcp (default: 5m)
+        #[arg(long, default_value = "5m")]
+        idle_timeout: String,
+        /// Save config without verifying /health connectivity
+        #[arg(long)]
+        skip_verify: bool,
+    },
+    /// Run chrome-devtools-mcp over stdio backed by a remote Emberbox session (auto-thaws on connect)
+    CdpMcp {
+        /// Session name (defaults to default_session from ~/.config/emberbox/client.json)
+        session: Option<String>,
+        /// Automatically route URLs to dedicated Emberbox microVMs based on /routes rules
+        #[arg(long)]
+        auto_route: bool,
+        /// Additional arguments forwarded to chrome-devtools-mcp
+        #[arg(last = true)]
+        extra_args: Vec<String>,
+    },
+    /// Expose a local http://127.0.0.1:<port> CDP endpoint backed by a remote Emberbox session
+    CdpTunnel {
+        /// Session name (defaults to default_session from ~/.config/emberbox/client.json)
+        session: Option<String>,
+        /// Local port to bind on 127.0.0.1
+        #[arg(long, default_value_t = 9222)]
+        port: u16,
+    },
+    /// Install Emberbox MCP config into your coding agent (antigravity, claude-code, cursor, codex, opencode, print)
+    InstallMcp {
+        #[arg(value_enum)]
+        agent: client::AgentKind,
+        /// Session name (defaults to default_session from ~/.config/emberbox/client.json)
+        #[arg(long)]
+        session: Option<String>,
+        /// MCP server mode: cdp (chrome_devtools) or control (emberbox)
+        #[arg(long, value_enum, default_value_t = client::McpInstallMode::Cdp)]
+        mode: client::McpInstallMode,
+        /// Route domains automatically to dedicated microVMs via Emberbox /routes
+        #[arg(long)]
+        auto_route: bool,
+        /// Override target agent config file path
+        #[arg(long)]
+        config_path: Option<PathBuf>,
+        /// Print resulting config without modifying disk
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[tokio::main]
@@ -120,6 +221,25 @@ async fn main() -> Result<()> {
     let cfg = HostConfig::from_env();
 
     match cli.command {
+        Commands::Init {
+            yes,
+            base_dir,
+            tz,
+            locale,
+            allowed_clients,
+            idle_freeze_min,
+            skip_rootfs,
+        } => {
+            init::run_init(
+                yes,
+                base_dir,
+                tz,
+                locale,
+                allowed_clients,
+                idle_freeze_min,
+                skip_rootfs,
+            )?;
+        }
         Commands::Doctor { json: as_json } => {
             let report = doctor::run_doctor(&cfg);
             if as_json {
@@ -200,6 +320,56 @@ async fn main() -> Result<()> {
                 .or_else(|| std::env::var("FC_BROWSER_API_TOKEN").ok())
                 .unwrap_or_default();
             server::serve(cfg, &addr, tok, idle_freeze_min).await?;
+        }
+        Commands::Login {
+            url,
+            token,
+            ssh_jump,
+            remote_token_env,
+            remote_token_var,
+            session,
+            node_bin,
+            mcp_bin,
+            idle_timeout,
+            skip_verify,
+        } => {
+            client::run_login(
+                url,
+                token,
+                ssh_jump,
+                remote_token_env,
+                remote_token_var,
+                session,
+                node_bin,
+                mcp_bin,
+                idle_timeout,
+                skip_verify,
+            )
+            .await?;
+        }
+        Commands::CdpMcp {
+            session,
+            auto_route,
+            extra_args,
+        } => {
+            if auto_route {
+                mux::run_auto_route_cdp_mcp(session, extra_args).await?;
+            } else {
+                client::run_cdp_mcp(session, extra_args).await?;
+            }
+        }
+        Commands::CdpTunnel { session, port } => {
+            client::run_cdp_tunnel(session, port).await?;
+        }
+        Commands::InstallMcp {
+            agent,
+            session,
+            mode,
+            auto_route,
+            config_path,
+            dry_run,
+        } => {
+            client::run_install_mcp(agent, session, mode, auto_route, config_path, dry_run)?;
         }
     }
 
